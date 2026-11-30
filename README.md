@@ -24,9 +24,9 @@
 
 宿主输入法在本仓库开发，随 ModAVD 整包一起发版，版本号跟整包走：
 
-- 哪一版整包重新打包了输入法（APK 内容有变），输入法就取那一版整包的版本 `0.N.P`：tag 是 `v0.N.P`，APK 的
+- 上次发布以后 `main` 有新提交，下一版整包就重新发输入法，取那一版整包的版本 `0.N.P`（ModAVD 的 `tools/pubrel/chain-components.ps1` 在冻结时判断、改版本号）：tag 是 `v0.N.P`，APK 的
   `versionName` 是 `0.N.P`，`versionCode` 是 `N*100+P`（比如 0.45.0 是 4500，0.45.2 是 4502）。管理器按 `versionCode` 判断要不要升级。
-- 没重新打包输入法的整包沿用上一版输入法，不打新 tag。所以输入法的版本号会跳号，但每个号都对得上一次整包发版。
+- 上次发布以后 `main` 没有新提交的整包沿用上一版输入法，不打新 tag。所以输入法的版本号会跳号，但每个号都对得上一次整包发版。
 - 已发的 [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) 是旧规则（单独编号）下的第一个独立版本，保留不动：
   `versionName 1.0`、`versionCode 1`，和 ModAVD 0.36.0 包里的 `components\modavd-ime.apk` 逐字节相同。
   下次重新打包时直接按上面的规则改；`versionCode` 从 1 变成 `N*100+P`，仍然变大，管理器照常升级。

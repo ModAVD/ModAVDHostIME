@@ -24,9 +24,9 @@ Usage and development notes are on the ModAVD documentation site: [The host IME]
 
 The host IME is developed in this repository and released together with the ModAVD package; its version follows the package:
 
-- When a package release rebuilds the IME (the content of the APK changes), the IME takes that package's version `0.N.P`: the tag is `v0.N.P`, the APK's
+- When `main` has new commits since the IME's last release, the next package release releases the IME again with that package's version `0.N.P` (`tools/pubrel/chain-components.ps1` in ModAVD decides this at freeze and sets the version): the tag is `v0.N.P`, the APK's
   `versionName` is `0.N.P`, and its `versionCode` is `N*100+P` (for example 4500 for 0.45.0, 4502 for 0.45.2). The manager decides on upgrades by `versionCode`.
-- A package release that does not rebuild the IME keeps the previous IME and makes no new tag. IME version numbers therefore skip, but each one matches a package release.
+- A package release with no new commits on `main` since the IME's last release keeps the previous IME and makes no new tag. IME version numbers therefore skip, but each one matches a package release.
 - The existing [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) is the first standalone version, released under the old rule (numbered on its own), and stays as it is:
   `versionName 1.0` and `versionCode 1`, byte-for-byte identical to `components\modavd-ime.apk` in the ModAVD 0.36.0 package.
   The next rebuild follows the rule above directly; `versionCode` goes from 1 to `N*100+P`, which is still higher, so the manager upgrades as usual.
