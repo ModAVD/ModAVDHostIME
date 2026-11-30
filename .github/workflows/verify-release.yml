@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag whose draft release should be checked (for example v1.0.0)
+        description: Tag whose draft release should be checked (for example v0.45.0; v1.0.0 for the old release)
         required: true
         type: string
   release:

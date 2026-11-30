@@ -22,12 +22,14 @@
 
 ## 版本
 
-宿主输入法以本仓库为准：在这里开发，单独编号，单独发 GitHub Release。
+宿主输入法在本仓库开发，随 ModAVD 整包一起发版，版本号跟整包走：
 
-- tag 用 `v1.x.y`，APK 的 `versionName` 写成同样的 `1.x.y`。只有 v1.0.0 例外，保持 `versionName 1.0`、`versionCode 1`。
-- APK 内容一变，`versionCode` 就加一。
-- 第一个独立版本 [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) 和 ModAVD 0.36.0 包里的
-  `components\modavd-ime.apk` 逐字节相同。
+- 上次发布以后 `main` 有新提交，下一版整包就重新发输入法，取那一版整包的版本 `0.N.P`（ModAVD 的 `tools/pubrel/chain-components.ps1` 在冻结时判断、改版本号）：tag 是 `v0.N.P`，APK 的
+  `versionName` 是 `0.N.P`，`versionCode` 是 `N*100+P`（比如 0.45.0 是 4500，0.45.2 是 4502）。管理器按 `versionCode` 判断要不要升级。
+- 上次发布以后 `main` 没有新提交的整包沿用上一版输入法，不打新 tag。所以输入法的版本号会跳号，但每个号都对得上一次整包发版。
+- 已发的 [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) 是旧规则（单独编号）下的第一个独立版本，保留不动：
+  `versionName 1.0`、`versionCode 1`，和 ModAVD 0.36.0 包里的 `components\modavd-ime.apk` 逐字节相同。
+  下次重新打包时直接按上面的规则改；`versionCode` 从 1 变成 `N*100+P`，仍然变大，管理器照常升级。
 
 ## 随 ModAVD 分发
 
@@ -43,12 +45,15 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，ModAVD 发版时钉�
 
 ## 发版和核对
 
-正式签名只在维护者本机做，正式密钥不进 CI。所以这里的发版不是「打 tag 自动出包」：
+正式签名只在维护者本机做，正式密钥不进 CI。所以这里的发版不是「打 tag 自动出包」。输入法随整包发版，
+由 ModAVD 的发版脚本串起来，不再要求在整包之前先单独公开发布：
 
-1. 合并、打 tag；
-2. 维护者本机跑 `scripts/release-local.ps1`，建草稿 Release，附件是 `modavd-ime.apk` 和 `SHA256SUMS.txt`；
-3. 手动触发 `verify-release` workflow（输入 tag），证明草稿里的 APK 是从 tag 上的源码编出来的；
-4. 核对通过再发布。发布后附件不能再换，核对要在发布前做完；发布时 `verify-release` 会再跑一遍复核。
+1. 冻结、打包时，维护者在本机给这一版输入法正式签名（编未签名的 `aligned.apk`，再用正式密钥单独签它，见下面的
+   `release-local.ps1`）。签好的 APK 进整包，ModAVD 钉住它的 SHA-256；全程只用这一份文件。
+2. 整包发版前，发版脚本打 `v0.N.P` tag，用本机签好的那份 APK 建草稿 Release（附件 `modavd-ime.apk` 和 `SHA256SUMS.txt`），
+   再触发 `verify-release` workflow（输入 tag）核草稿，证明草稿里的 APK 是从 tag 上的源码编出来的。
+3. 维护者对整包回「发」以后，脚本把草稿转成正式，再发整包。发布后附件不能再换，核对要在转正式前做完；
+   转正式时 `verify-release` 会再跑一遍复核。
 
 `release-local.ps1`：
 
@@ -64,8 +69,9 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，ModAVD 发版时钉�
 
 - 没设 `ANDROID_HOME` 就要用 `-BuildTools` 指定 build-tools（签名、核对证书都要 apksigner）。`-WorkDir` 要给新目录或空目录。
   `-DryRun` 只打印要执行的 `gh release create`，不调用 gh。
-- `SHA256SUMS.txt` 只有 v1.0.0 预先提交进仓库（它的 APK 在打 tag 之前就有了）。以后的版本只作 Release 附件，不补进仓库：
-  哈希要等打 tag、签名之后才有，发布后附件又不能再换，以 Release 为准。
+- `SHA256SUMS.txt` 在打 tag 之前就有：v1.0.0 的 APK 早就有了，随整包发的版本在打包时已经签好。它和 `release/<版本>.md`
+  一起作为发版准备提交进组件的 `release/0.<N>`（v1.0.0 是 [release/1.0.0.SHA256SUMS.txt](release/1.0.0.SHA256SUMS.txt)），
+  Release 附件要和它一致。
 
 核对的办法（`verify-release` 就是这么做的，也可以自己照做）：正式签名的 APK 和 CI 编出的不可能逐字节相同，比的是签名以外的部分。
 
@@ -96,7 +102,7 @@ CI（`ci.yml`）只在 Pull Request 和手动触发时跑：协议自测、在 W
 | `docs/protocol-v1.md`（中文）、`docs/protocol-v1.en.md`（英文） | 通道协议 v1 |
 | `build.ps1` | 构建脚本（Windows，pwsh 7.2 以上） |
 | `scripts/` | CI 的隐私扫描、作者检查，发版和核对脚本 |
-| `release/` | 各版本的发布说明；v1.0.0 还有预先提交的 `SHA256SUMS.txt` |
+| `release/` | 各版本的发布说明和 `SHA256SUMS.txt` |
 
 ## 构建
 
@@ -157,8 +163,8 @@ try {
 - 代码只用 API 34 及以下的接口；编译用 android-36 的 `android.jar`，它只在编译时用，不进 APK。
 
 v1.0.0 为了逐字节复现历史 APK，构建时仍依赖本地时区；CI 的 APK job 使用 `TZ=CET-1`。以后改 APK
-时要在构建里固定 ZIP 条目时间并去掉这个依赖，同时把 `versionCode` 加一、`versionName` 改成新的
-`1.x.y`（例如 `1.1.0`）。
+时要在构建里固定 ZIP 条目时间并去掉这个依赖，同时按「版本」一节把 `versionName` 改成这一版整包的 `0.N.P`、
+`versionCode` 改成 `N*100+P`（例如 0.45.0 是 `versionName 0.45.0`、`versionCode 4500`）。
 
 只跑协议自测（任何系统都行，只要 JDK 17 以上）：
 
