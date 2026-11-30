@@ -48,8 +48,9 @@ To keep using a build of your own, set `versionCode` in `ime/AndroidManifest.xml
 The official signing is done only on the maintainer's own machine, and the official key never goes into CI. So a release here is not "push a tag and get a package automatically". The IME is released with the package,
 driven by the ModAVD release script, and no longer has to be published on its own before the package:
 
-1. At freeze and packaging time, the maintainer signs this version of the IME on their own machine (build the unsigned `aligned.apk`, then sign that one file with the official key; see
-   `release-local.ps1` below). The signed APK goes into the package, and ModAVD pins its SHA-256. That one file is used throughout.
+1. At freeze and packaging time, the maintainer signs this version of the IME on their own machine, for the commit settled on `release/0.<N>` (build the unsigned `aligned.apk`, then sign that one file with the official key, using
+   `release-local.ps1 -SignOnly -Commit <commit>`; see below). The tag does not have to exist yet, and no draft is created.
+   The signed APK goes into the package, and ModAVD pins its SHA-256. That one file is used throughout.
 2. Before the package release, the release script tags `v0.N.P`, creates a draft Release from the APK signed on the local machine (attachments `modavd-ime.apk` and `SHA256SUMS.txt`),
    and triggers the `verify-release` workflow (input the tag) to check the draft. It proves that the APK in the draft was built from the source at the tag.
 3. After the maintainer approves the package release, the script publishes the draft, then the package. After publishing, the attachments cannot be replaced, so verification must be finished before that;
@@ -60,6 +61,17 @@ driven by the ModAVD release script, and no longer has to be published on its ow
 - For a regular version: it runs `git archive` on the tag to get the source, runs `build.ps1` with a throwaway development key, takes only the unsigned `out\obj\ime\aligned.apk`,
   and then signs that one file alone with the official key (`-FormalKeyStore`, `-FormalKeyAlias`, `-FormalKeyPassFile`). If the key store or the password file does not exist, it fails with an error
   and never generates a new key. The test APK is not signed with the official key.
+- Sign only, by commit (used at freeze; every version released with the package takes this path): `-SignOnly -Commit <commit> -Out <APK path>`. It runs `git archive` on that commit,
+  builds, signs with the official key, checks the certificate, and writes the APK to `-Out` (it fails if the file already exists, and never overwrites), then prints the full commit id and the APK's SHA-256.
+  It creates no tag and no Release, does not read `release/<version>.md`, and does not call gh. The commit must exist in this repository (run `git fetch` first).
+  This APK is later used unchanged to create the draft, so do not rebuild it:
+
+  ```powershell
+  pwsh -NoProfile -File .\scripts\release-local.ps1 -SignOnly -Commit <commit on release/0.N> -Out <dir>\modavd-ime.apk `
+    -FormalKeyStore <key store> -FormalKeyAlias <alias> -FormalKeyPassFile <password file> -BuildTools <SDK root>\build-tools\36.1.0
+  ```
+
+- Build from a tag and create the draft (`-Tag v0.N.P`, without `-SignOnly`): the old one-step mode, kept as it was.
 - v1.0.0 is not re-signed. It uses the one from the 0.36.0 package as it is, and the script first checks that it matches [release/1.0.0.SHA256SUMS.txt](release/1.0.0.SHA256SUMS.txt):
 
   ```powershell

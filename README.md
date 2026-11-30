@@ -48,8 +48,9 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，ModAVD 发版时钉�
 正式签名只在维护者本机做，正式密钥不进 CI。所以这里的发版不是「打 tag 自动出包」。输入法随整包发版，
 由 ModAVD 的发版脚本串起来，不再要求在整包之前先单独公开发布：
 
-1. 冻结、打包时，维护者在本机给这一版输入法正式签名（编未签名的 `aligned.apk`，再用正式密钥单独签它，见下面的
-   `release-local.ps1`）。签好的 APK 进整包，ModAVD 钉住它的 SHA-256；全程只用这一份文件。
+1. 冻结、打包时，维护者在本机对 `release/0.<N>` 上定下来的那个提交给这一版输入法正式签名（编未签名的 `aligned.apk`，
+   再用正式密钥单独签它，用 `release-local.ps1 -SignOnly -Commit <提交>`，见下面）。这时 tag 还不用存在，也不建草稿。
+   签好的 APK 进整包，ModAVD 钉住它的 SHA-256；全程只用这一份文件。
 2. 整包发版前，发版脚本打 `v0.N.P` tag，用本机签好的那份 APK 建草稿 Release（附件 `modavd-ime.apk` 和 `SHA256SUMS.txt`），
    再触发 `verify-release` workflow（输入 tag）核草稿，证明草稿里的 APK 是从 tag 上的源码编出来的。
 3. 维护者对整包回「发」以后，脚本把草稿转成正式，再发整包。发布后附件不能再换，核对要在转正式前做完；
@@ -60,6 +61,17 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，ModAVD 发版时钉�
 - 一般的版本：从 tag `git archive` 出源码，用临时开发密钥跑 `build.ps1`，只取未签名的 `out\obj\ime\aligned.apk`，
   再用正式密钥单独签这一个文件（`-FormalKeyStore`、`-FormalKeyAlias`、`-FormalKeyPassFile`）。密钥库和口令文件不存在就报错，
   绝不生成新钥。测试 APK 不用正式密钥签。
+- 按提交只签名（冻结时用，随整包发的版本都走这条）：`-SignOnly -Commit <提交> -Out <APK 路径>`。从那个提交 `git archive`
+  编出来、正式签名、核对证书，把 APK 写到 `-Out`（已经存在就报错，不覆盖），打印提交的完整号和 APK 的 SHA-256。
+  不建 tag、不建 Release、不读 `release/<版本>.md`，也不碰 gh；提交要在本仓库里有（先 `git fetch`）。
+  这份 APK 之后原样用于建草稿，所以别再重编：
+
+  ```powershell
+  pwsh -NoProfile -File .\scripts\release-local.ps1 -SignOnly -Commit <release/0.N 上的提交> -Out <目录>\modavd-ime.apk `
+    -FormalKeyStore <密钥库> -FormalKeyAlias <别名> -FormalKeyPassFile <口令文件> -BuildTools <SDK 根>\build-tools\36.1.0
+  ```
+
+- 按 tag 编并建草稿（`-Tag v0.N.P`，不带 `-SignOnly`）：旧的单步模式，保留。
 - v1.0.0 不重新签名，直接用 0.36.0 包里那份，脚本先核对它等于 [release/1.0.0.SHA256SUMS.txt](release/1.0.0.SHA256SUMS.txt)：
 
   ```powershell

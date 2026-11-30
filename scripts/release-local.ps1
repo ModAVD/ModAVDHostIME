@@ -1,16 +1,19 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
     [string]$Tag,
+    # -SignOnly 模式：按提交编、只签名、不建 Release / SignOnly mode: build the given commit, sign only, create no Release
+    [string]$Commit,
+    [switch]$SignOnly,
+    [string]$Out,
     [string]$FormalKeyStore,
     [string]$FormalKeyAlias,
     [string]$FormalKeyPassFile,
     [string]$BuildTools,
     [string]$AndroidJar,
     [string]$JavaHome,
-    [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) ("modavd-hostime-release-" + $Tag)),
+    [string]$WorkDir,
     [string]$UseExistingApk,
     [string]$ExpectedCertificateSha256 = 'd18cca3c1982149349f164d28e02490b2eb694e44d56834fa02a1062eb42e823',
     [switch]$DryRun
@@ -29,10 +32,28 @@ function Quote-Arg([string]$Value) {
 }
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$version = $Tag.Substring(1)
-$notes = Join-Path $repoRoot ("release\$version.md")
-$knownSums = Join-Path $repoRoot ("release\$version.SHA256SUMS.txt")
-if (-not (Test-Path -LiteralPath $notes -PathType Leaf)) { throw "找不到发布说明：$notes / release notes not found: $notes" }
+if ($SignOnly) {
+    if ($Tag -or $UseExistingApk -or $DryRun) { throw '-SignOnly 要用 -Commit，不能和 -Tag、-UseExistingApk、-DryRun 一起用 / -SignOnly takes -Commit and cannot be combined with -Tag, -UseExistingApk or -DryRun' }
+    if (-not $Commit) { throw '-SignOnly 必须给 -Commit <提交> / -SignOnly requires -Commit <commit>' }
+    if (-not $Out) { throw '-SignOnly 必须给 -Out <输出 APK 路径> / -SignOnly requires -Out <output APK path>' }
+    $Out = [IO.Path]::GetFullPath($Out)
+    if (Test-Path -LiteralPath $Out) { throw "输出文件已经在了，不覆盖：$Out / output exists, not overwriting: $Out" }
+    $resolved = (& git -C $repoRoot rev-parse --verify --quiet "$Commit^{commit}")
+    if ($LASTEXITCODE -ne 0 -or -not $resolved) { throw "本仓库里找不到提交 $Commit（先 git fetch） / commit not found in this repository: $Commit (git fetch first)" }
+    $Commit = "$resolved".Trim()
+    $source_ref = $Commit
+    $label = $Commit.Substring(0, 12)
+} else {
+    if ($Commit -or $Out) { throw '-Commit、-Out 只用于 -SignOnly / -Commit and -Out are only for -SignOnly' }
+    if (-not $Tag) { throw '必须给 -Tag（或 -SignOnly -Commit） / -Tag is required (or -SignOnly -Commit)' }
+    $source_ref = $Tag
+    $label = $Tag
+    $version = $Tag.Substring(1)
+    $notes = Join-Path $repoRoot ("release\$version.md")
+    $knownSums = Join-Path $repoRoot ("release\$version.SHA256SUMS.txt")
+    if (-not (Test-Path -LiteralPath $notes -PathType Leaf)) { throw "找不到发布说明：$notes / release notes not found: $notes" }
+}
+if (-not $WorkDir) { $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("modavd-hostime-release-" + $label) }
 $WorkDir = [IO.Path]::GetFullPath($WorkDir)
 if (Test-Path -LiteralPath $WorkDir) {
     if ((Get-ChildItem -LiteralPath $WorkDir -Force | Measure-Object).Count -ne 0) { throw "工作目录不是空目录：$WorkDir / work directory is not empty: $WorkDir" }
@@ -58,7 +79,7 @@ if ($UseExistingApk) {
     $archive = Join-Path $WorkDir 'source.tar'
     $source = Join-Path $WorkDir 'source'
     New-Item -ItemType Directory -Force $source | Out-Null
-    Invoke-Checked 'git' @('-C', $repoRoot, 'archive', '--format=tar', '--output', $archive, $Tag)
+    Invoke-Checked 'git' @('-C', $repoRoot, 'archive', '--format=tar', '--output', $archive, $source_ref)
     Invoke-Checked 'tar' @('-xf', $archive, '-C', $source)
     $buildOut = Join-Path $source 'out'
     $buildArgs = @('-NoProfile', '-File', (Join-Path $source 'build.ps1'), '-OutDir', $buildOut)
@@ -101,6 +122,15 @@ if (-not (Test-Path -LiteralPath $apksigner -PathType Leaf)) { throw "找不到 
 $verifyOutput = (& $apksigner verify '--verbose' '--print-certs' '--min-sdk-version' '30' $releaseApk 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0) { throw "apksigner verify 失败 / apksigner verify failed：$verifyOutput" }
 if ($verifyOutput -notmatch [regex]::Escape($ExpectedCertificateSha256)) { throw "正式证书摘要不符 / official certificate digest mismatch：$verifyOutput" }
+
+if ($SignOnly) {
+    $null = New-Item -ItemType Directory -Force (Split-Path -Parent $Out)
+    Copy-Item -LiteralPath $releaseApk -Destination $Out
+    Write-Host "已签名 / signed: $Out"
+    Write-Host "提交 / commit: $Commit"
+    Write-Host "SHA-256: $hash"
+    return
+}
 
 if ($UseExistingApk -and $Tag -ne 'v1.0.0') {
     throw '-UseExistingApk 只适用于 v1.0.0 / -UseExistingApk is only valid for v1.0.0'
