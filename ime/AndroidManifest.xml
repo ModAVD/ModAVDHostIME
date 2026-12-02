@@ -5,8 +5,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.modavd.ime"
-    android:versionCode="4401"
-    android:versionName="0.44.1">
+    android:versionCode="4500"
+    android:versionName="0.45.0">
 
     <!-- 编译用 android-36 的 android.jar，但只用 API 34 及以下的接口；不申请任何权限 -->
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
