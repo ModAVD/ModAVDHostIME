@@ -13,7 +13,7 @@
 - 旧模拟器没有这个服务时不崩、不忙等：连不上就按 1 s、2 s、4 s…封顶 30 s 退避重连。
 - 不申请任何权限，不存任何数据。minSdk 30、targetSdk 34。许可 AGPL-3.0-or-later。
 
-使用说明和参与开发的说明在 ModAVD 文档站：[宿主输入法](https://modavd.github.io/components/ime)、[开发：宿主输入法](https://modavd.github.io/develop/ime)。
+使用说明和参与开发的说明在 ModAVD 文档站：[宿主输入法](https://modavd.github.io/guide/changes#ime)、[开发：宿主输入法](https://modavd.github.io/develop/ime)。
 
 ## 要求
 
