@@ -13,7 +13,7 @@ and the editing keys, and the IME hands them to the current edit field through `
 - On an old emulator without this service it neither crashes nor busy-waits: when it cannot connect, it reconnects with backoff at 1 s, 2 s, 4 s... capped at 30 s.
 - It requests no permissions and stores no data. minSdk 30, targetSdk 34. License: AGPL-3.0-or-later.
 
-Usage and development notes are on the ModAVD documentation site: [The host IME](https://modavd.github.io/en/components/ime), [Develop: the host IME](https://modavd.github.io/en/develop/ime).
+Usage and development notes are on the ModAVD documentation site: [The host IME](https://modavd.github.io/en/guide/changes#ime), [Develop: the host IME](https://modavd.github.io/en/develop/ime).
 
 ## Requirements
 
