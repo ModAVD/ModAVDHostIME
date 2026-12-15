@@ -49,6 +49,8 @@ public final class ProtocolTest {
         bad("V short", "56 01 00 00");
         // 你 = e4 bd a0，好 = e5 a5 bd
         command("C", "43 e4 bd a0 e5 a5 bd 61", 'C', 0, 0, 0, "你好a");
+        command("C 中文、emoji 和扩展 B", "43 e4 b8 ad f0 9f 98 80 f0 a0 80 80", 'C', 0, 0, 0, "中😀𠀀");
+        command("P UTF-16 下标", "50 05 00 00 00 e4 b8 ad f0 9f 98 80 f0 a0 80 80", 'P', 5, 0, 0, "中😀𠀀");
         command("C empty", "43", 'C', 0, 0, 0, "");
         command("C bad utf-8", "43 ff 61", 'C', 0, 0, 0, "�a");
         command("P", "50 ff ff ff ff 61 62", 'P', -1, 0, 0, "ab");

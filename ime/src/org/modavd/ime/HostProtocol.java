@@ -16,6 +16,8 @@
 
 package org.modavd.ime;
 
+import java.io.DataInput;
+import java.io.IOException;
 import java.net.ProtocolException;
 import java.nio.charset.StandardCharsets;
 
@@ -141,6 +143,21 @@ final class HostProtocol {
     }
 
     // ---- host -> guest ----
+
+    /** Both transports are byte streams. Consume exactly one frame or fail the connection. */
+    static Command read(DataInput in) throws IOException {
+        byte[] header = new byte[HEADER_SIZE];
+        in.readFully(header);
+        byte[] payload = new byte[payloadLength(header)];
+        in.readFully(payload);
+        return parse(payload);
+    }
+
+    static int readHello(DataInput in) throws IOException {
+        Command first = read(in);
+        if (first.type != HELLO) throw new ProtocolException("expected V");
+        return first.arg0;
+    }
 
     /** Parses the payload length in the frame header; a length outside 1..65536 is a protocol error. */
     static int payloadLength(byte[] header) throws ProtocolException {

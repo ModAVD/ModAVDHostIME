@@ -13,6 +13,9 @@
 - 旧模拟器没有这个服务时不崩、不忙等：连不上就按 1 s、2 s、4 s…封顶 30 s 退避重连。
 - 不申请任何权限，不存任何数据。minSdk 30、targetSdk 34。许可 AGPL-3.0-or-later。
 
+新引擎的客体侧还支持抽象本地套接字 `modavd_ime`，与经典管道共用 [v1 协议](docs/protocol-v1.md#连接)。
+宿主接入和上机验证待完成。用实例专用 adb 做好转发后，可用 `python scripts/ime_socket_probe.py <端口>` 读取文字模式状态，参数示例见脚本开头。
+
 使用说明和参与开发的说明在 ModAVD 文档站：[宿主输入法](https://modavd.github.io/guide/changes#ime)、[开发：宿主输入法](https://modavd.github.io/develop/ime)。
 
 ## 要求
@@ -108,8 +111,9 @@ CI（`ci.yml`）只在 Pull Request 和手动触发时跑：协议自测、在 W
 
 | 路径 | 内容 |
 | --- | --- |
-| `ime/` | 产品 APK：`HostImeService`（输入法服务）、`HostLink`（连接线程和写线程）、`HostProtocol`（帧编解码） |
+| `ime/` | 产品 APK：`HostImeService`（输入法服务）、`HostLink`（通道选择和收发）、`PipeTransport` 和 `LocalSocketTransport`（传输）、`HostProtocol`（帧编解码） |
 | `ime/test/ProtocolTest.java` | 宿主 JVM 上的协议自测，期望值照规格手写成十六进制；`build.ps1` 打包前跑，CI 也跑 |
+| `ime/test/TransportTest.java` | 在宿主 JVM 上用临时文件和内存流核对两种传输，覆盖拆包、粘包和断线 |
 | `testapp/` | 测试 APK `org.modavd.ime.testapp`，不随产品分发 |
 | `docs/protocol-v1.md`（中文）、`docs/protocol-v1.en.md`（英文） | 通道协议 v1 |
 | `build.ps1` | 构建脚本（Windows，pwsh 7.2 以上） |
@@ -166,7 +170,7 @@ try {
 }
 ```
 
-- 先在宿主 JVM 上跑协议自测 `ProtocolTest`（`-SkipTest` 跳过），再编两个 APK。
+- 先在宿主 JVM 上跑 `ProtocolTest` 和 `TransportTest`（`-SkipTest` 跳过），再编两个 APK。
 - 产物在 `out\`：`modavd-ime.apk`、`modavd-ime-testapp.apk`、`SHA256SUMS.txt`；中间文件在 `out\obj\`，每次重建。`-OutDir` 可改。
 - 签名默认用开发密钥 `out\keys\dev.p12`（口令在同目录 `dev.p12.pass`），不存在就用 JDK 的 keytool 生成。
   `-KeyStore`（PKCS12）、`-KeyAlias`、`-KeyPassFile` 可换成别的密钥。

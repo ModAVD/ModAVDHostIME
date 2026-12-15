@@ -15,14 +15,33 @@ In this repository, `ime/src/org/modavd/ime/HostProtocol.java` is the guest-side
 
 ## Connection
 
+Both transports use the v1 frames below. The guest sends `V` first. The first frame from the host must be a `V` reply with version 1 or higher.
+
+### Classic pipe
+
 - The channel is the goldfish pipe service `modavd_ime`.
 - The guest opens `/dev/goldfish_pipe_dprctd` (read and write), writes the ASCII string `pipe:modavd_ime` followed by one `\0` byte, and then sends and receives frames both ways on the same fd.
   - On the Android 14 (API 34) google_apis x86_64 image, this device node is `crw-rw-rw- system system u:object_r:qemu_device:s0`. An ordinary app can open it and needs no permission.
   - The service name and the first frame are sent in two separate `write` calls: the host's connector reads only up to the `\0`.
-- The first frame the guest sends after connecting must be `V` (handshake). The host replies with a `V`.
-- Only the newest connection is valid at any time: a new connection makes the host close the old one.
+- As before, the guest sends the current `F` and any available `R` after writing `V`, without waiting for the reply.
+- The classic host closes the old pipe when a new one connects.
 - The channel is not part of snapshots: loading a snapshot drops it, and the guest reconnects as usual.
 - On an emulator without this service (before 0.35.0), opening the device or writing the service name fails, and the guest reconnects with backoff. See "Guest-side conventions" below.
+
+### Local socket for the new engine (guest side)
+
+- When the IME service starts, it listens in the Linux abstract namespace with `LocalServerSocket("modavd_ime")`. It opens no guest TCP port.
+  The host can connect through `forward tcp:<port> localabstract:modavd_ime` on the instance’s dedicated adb server. The socket stream begins with the length header of `V`. Omit the pipe service name.
+- After each accept, the guest checks the kernel UID with `LocalSocket.getPeerCredentials()`. It allows only shell (2000) and root (0).
+  On any other UID or missing credentials it closes immediately without reading, writing or logging content. The host has five seconds to reply with `V`. The guest then sends `F` and any available `R`.
+- The UID identifies only the peer in the guest. The socket name cannot authenticate the IME to the host. The host still needs to verify the server. The actual adbd UID and SELinux policy on the target image await device testing.
+
+### Selection and reconnection
+
+- Pipe retries and socket listening run concurrently. A failed pipe attempt does not switch modes. Each transport allows one candidate. The first valid `V` reply wins exclusive input and the guest closes the other connection.
+  On classic instances the host pipe service replies as before. During a socket handshake or while either transport is active, the guest closes additional sockets immediately without replacing the current connection or queuing them.
+- Pipe retries pause while a socket is active. Selection restarts on disconnect. The listener remains available and pipe retries retain their backoff.
+  Only the latest focus and cursor are restored. Pending commands from the previous connection are discarded. Destroying the IME service closes the listener and connections.
 
 ## Frame format
 
@@ -37,7 +56,7 @@ In this repository, `ime/src/org/modavd/ime/HostProtocol.java` is the guest-side
 - The first byte of the payload is the type (an ASCII letter). The rest is parsed according to the type.
 - All integers are little-endian: u8 and u32 are unsigned, i32 is signed (two's complement).
 - Text is always UTF-8, has no trailing `\0`, and fills the rest of the payload.
-- If either side receives a frame with a length out of range, an unknown type or missing fields, it drops this connection (the host closes the pipe; the guest closes the fd and reconnects with backoff). It must not crash or read or write out of bounds.
+- If either side receives a frame with a length out of range, an unknown type or missing fields, it drops this connection. It must not crash or read or write out of bounds.
 - The guest implementation in this repository ignores any extra bytes after the fixed-length fields (`V`, `E`, `K`, `D`).
 
 ## Guest → host
@@ -70,7 +89,7 @@ In this repository, `ime/src/org/modavd/ime/HostProtocol.java` is the guest-side
 
 | Frame | Bytes |
 | --- | --- |
-| Service name | `70 69 70 65 3a 6d 6f 64 61 76 64 5f 69 6d 65 00` |
+| Service name (pipe only) | `70 69 70 65 3a 6d 6f 64 61 76 64 5f 69 6d 65 00` |
 | Guest `V` 1 | `05 00 00 00 56 01 00 00 00` |
 | Guest `F` active=1, inputType=0x00020001, imeOptions=0x12000006 | `0a 00 00 00 46 01 01 00 02 00 06 00 00 12` |
 | Guest `R` (-1, 2, 0x01020304, -2147483648) | `11 00 00 00 52 ff ff ff ff 02 00 00 00 04 03 02 01 00 00 00 80` |
@@ -91,7 +110,7 @@ The input method in this repository follows these rules. If you write another gu
 
 - **It shows no input UI**: `onEvaluateInputViewShown()` and `onEvaluateFullscreenMode()` both return false.
 - **It does not override `onKeyDown` / `onKeyUp` / `onKeyMultiple` / `onKeyLongPress`**: physical keys and keys injected by `adb shell input` still go straight to the app. Games and automation rely on this.
-- **Connection thread**: a background daemon thread loops: open the device, write the service name, send `V`, then block reading frames. On failure or disconnect it closes the fd and reconnects with backoff at 1 s, 2 s, 4 s... capped at 30 s.
+- **Pipe thread**: a background daemon thread loops: open the device, write the service name, send `V`, then block reading frames. On failure or disconnect it closes the fd and reconnects with backoff at 1 s, 2 s, 4 s... capped at 30 s.
   After connecting, it sends the current `F` right away (and `R` if there is one). It stops the thread when the service is destroyed.
   When the host has no such service (an old emulator), it does not crash or busy-wait, and it does not flood the log.
 - **Writing**: a separate single-thread executor writes in order, so the main thread never blocks. When not connected, writes are dropped, and the resend after connecting brings the host up to date.
@@ -106,7 +125,7 @@ The input method in this repository follows these rules. If you write another gu
 
 The ModAVD emulator's implementation is the reference. Only the parts the guest needs to know are listed here.
 
-- **Text mode**: entered when the guest is connected and the latest `F` has active=1. Left when `F` has active=0 or the pipe drops. When it is left, any unfinished composing is discarded.
+- **Text mode**: entered when the guest is connected and the latest `F` has active=1. Left when `F` has active=0 or the channel drops. When it is left, any unfinished composing is discarded.
 - In text mode, the keys in the window are handled like this:
   1. Keys that produce printable text (including AltGr combinations and characters composed from dead keys) → `C`;
   2. Editing keys → `K` action=2: Backspace→`KEYCODE_DEL`(67), Delete→`KEYCODE_FORWARD_DEL`(112), Enter→`KEYCODE_ENTER`(66),
@@ -117,7 +136,7 @@ The ModAVD emulator's implementation is the reference. Only the parts the guest 
 - Composing of the host IME: the composing string → `P` (an empty string means cancel), the confirmed text → `C`, and the end of composing → `E`.
 - The host uses `inputType` to give hints to the host IME: for password types it turns off suggestions, and for number types it prefers digits. It uses `R` to place the candidate window of the host IME. Before any `R` is received, it puts the window at the bottom left of the display area.
 
-## Console command `ime`
+## Classic console command `ime`
 
 The `ime` command of the emulator console (`adb -s emulator-<port> emu <command>`, or telnet to the console port) is for automated tests. You can also use it to type in any language:
 
