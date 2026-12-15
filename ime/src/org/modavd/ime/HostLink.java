@@ -19,25 +19,17 @@ package org.modavd.ime;
 import android.os.Handler;
 import android.util.Log;
 
+import java.io.Closeable;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.util.Arrays;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
- * The connection to the emulator's modavd_ime pipe service.
- *
- * <p>The read thread opens the pipe, does the handshake and blocks reading frames. After a failure or
- * a disconnect it closes the fd and reconnects with backoff (1 s, 2 s, 4 s ... capped at 30 s); once
- * connected it sends the current focus and cursor again. All writes go through a single-thread executor
- * one after another, so the main thread never blocks. Commands from the host are posted back to the
- * main thread and handed to {@link Listener}.
- *
- * <p>The pipe is opened with RandomAccessFile: on Android, RandomAccessFile.close() signals the threads
- * blocked on this fd, so the read in the read thread throws and returns, and stop() can finish. A plain
- * close(2) does not wake a read blocked on a goldfish pipe.
+ * Race the classic pipe against an authenticated local peer. Only the first V reply wins.
+ * Keep accepting while connected so additional peers are closed rather than queued for later.
  */
 final class HostLink {
     interface Listener {
@@ -70,44 +62,63 @@ final class HostLink {
 
     private final Listener listener;
     private final Handler main;
-    private final ExecutorService writer = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "ModAVDIme-write");
-        t.setDaemon(true);
-        return t;
-    });
-    private final Thread reader = new Thread(this::readLoop, "ModAVDIme-read");
+    private final ScheduledExecutorService writer =
+            Executors.newSingleThreadScheduledExecutor(r -> daemon("ModAVDIme-write", r));
+    private final Thread reader = daemon("ModAVDIme-pipe", this::pipeLoop);
+    private final Thread acceptor = daemon("ModAVDIme-accept", this::listen);
     private final Object lock = new Object();
     private volatile boolean stopped;
-    /** The pipe that is open and has sent the handshake; assigned only while holding lock. */
-    private volatile RandomAccessFile pipe;
+    private LocalSocketTransport.Server server;
+    // At most one candidate of each kind. All transitions are under lock.
+    private Transport pipe;
+    private Transport socket;
+    private volatile Transport active;
+    // The classic pipe starts receiving F/R immediately after sending V, as before.
+    private volatile Transport outgoing;
     private volatile State state = new State(false, 0, 0, null);
 
     HostLink(Listener listener, Handler main) {
         this.listener = listener;
         this.main = main;
-        reader.setDaemon(true);
+    }
+
+    private static Thread daemon(String name, Runnable run) {
+        Thread thread = new Thread(run, name);
+        thread.setDaemon(true);
+        return thread;
     }
 
     void start() {
         reader.start();
+        acceptor.start();
     }
 
-    /** Called when the service is destroyed: tell the host the focus is gone, close the pipe and stop both threads. */
     void stop() {
-        RandomAccessFile p;
+        Transport lastPipe;
+        Transport lastSocket;
+        LocalSocketTransport.Server lastServer;
         synchronized (lock) {
             if (stopped) return;
             stopped = true;
-            p = pipe;
+            lastPipe = pipe;
+            lastSocket = socket;
+            lastServer = server;
+            active = null;
+            lock.notifyAll();
         }
-        if (p != null) {
+        closeQuietly(lastServer);
+        closeQuietly(lastSocket);
+        if (lastPipe != null && outgoing == lastPipe) {
             submit(() -> {
-                write(p, HostProtocol.focus(false, 0, 0));
-                closeQuietly(p);
+                write(lastPipe, HostProtocol.focus(false, 0, 0));
+                closeQuietly(lastPipe);
             });
+        } else {
+            closeQuietly(lastPipe);
         }
         writer.shutdown();
         reader.interrupt();
+        acceptor.interrupt();
     }
 
     /** Main thread: onStartInput / onFinishInput. When the edit field changes, the old cursor position is dropped. */
@@ -125,56 +136,91 @@ final class HostLink {
         send(HostProtocol.cursor(left, top, right, bottom));
     }
 
-    private void readLoop() {
+    private void listen() {
+        long retryMs = FIRST_RETRY_MS;
+        while (!stopped) {
+            try (LocalSocketTransport.Server bound = new LocalSocketTransport.Server()) {
+                synchronized (lock) {
+                    if (stopped) return;
+                    server = bound;
+                }
+                while (!stopped) {
+                    Transport peer = bound.accept(TAG);
+                    if (peer == null) continue;
+                    synchronized (lock) {
+                        if (!stopped && active == null && socket == null) {
+                            socket = peer;
+                            daemon("ModAVDIme-socket", () -> readSocket(peer)).start();
+                            continue;
+                        }
+                    }
+                    closeQuietly(peer);
+                }
+            } catch (IOException | RuntimeException e) {
+                if (stopped) return;
+                Log.i(TAG, "local listener unavailable: " + e);
+                retryMs = backoff(retryMs);
+            }
+        }
+    }
+
+    private void readSocket(Transport peer) {
+        try {
+            // Bound even a partial handshake, without timing out an idle text field.
+            writer.schedule(() -> {
+                synchronized (lock) {
+                    if (socket != peer || active == peer) return;
+                    socket = null;
+                }
+                closeQuietly(peer);
+            }, 5, TimeUnit.SECONDS);
+            peer.greet();
+            readFrames(peer);
+        } catch (IOException | RuntimeException e) {
+            if (!stopped && debug()) Log.d(TAG, "socket disconnected: " + e);
+        } finally {
+            disconnect(peer);
+        }
+    }
+
+    private void pipeLoop() {
         long retryMs = FIRST_RETRY_MS;
         int failures = 0;
         String lastError = null;
         while (!stopped) {
-            RandomAccessFile p = null;
-            boolean greeted = false;
-            String error = null;
+            Transport p = null;
+            String error;
+            boolean greeted;
             try {
-                p = new RandomAccessFile(HostProtocol.DEVICE, "rw");
-                // Write the service name and V separately: the host connector reads only up to the \0
-                p.write(HostProtocol.CONNECT);
-                p.write(HostProtocol.hello());
                 synchronized (lock) {
-                    if (stopped) break;
+                    while (!stopped && active != null) lock.wait();
+                    if (stopped) return;
+                }
+                p = PipeTransport.open();
+                synchronized (lock) {
+                    if (stopped || active != null) continue;
                     pipe = p;
                 }
-                if (debug()) Log.d(TAG, "pipe open, handshake sent");
-                submit(this::resendState);
-                byte[] header = new byte[HostProtocol.HEADER_SIZE];
-                while (true) {
-                    p.readFully(header);
-                    byte[] payload = new byte[HostProtocol.payloadLength(header)];
-                    p.readFully(payload);
-                    HostProtocol.Command command = HostProtocol.parse(payload);
-                    if (debug()) Log.d(TAG, "recv " + command);
-                    if (command.type == HostProtocol.HELLO) {
-                        if (!greeted) {
-                            greeted = true;
-                            retryMs = FIRST_RETRY_MS;
-                            failures = 0;
-                            lastError = null;
-                            Log.i(TAG, "connected to host, protocol v" + command.arg0);
-                        }
-                        continue;
-                    }
-                    main.post(() -> {
-                        if (!stopped) listener.onHostCommand(command);
-                    });
+                p.greet();
+                synchronized (lock) {
+                    if (stopped || pipe != p) continue;
+                    startWriting(p);
                 }
+                readFrames(p);
+                continue;
+            } catch (InterruptedException e) {
+                return;
             } catch (IOException | RuntimeException e) {
                 error = e.toString();
             } finally {
-                synchronized (lock) {
-                    if (pipe == p) pipe = null;
-                }
-                closeQuietly(p);
+                greeted = p != null && disconnect(p);
             }
             if (stopped) break;
-
+            if (greeted) {
+                retryMs = FIRST_RETRY_MS;
+                failures = 0;
+                lastError = null;
+            }
             failures++;
             if (failures <= QUIET_AFTER || failures % QUIET_EVERY == 0 || !error.equals(lastError) || debug()) {
                 Log.i(TAG, (greeted ? "disconnected: " : "host pipe unavailable: ") + error
@@ -182,31 +228,81 @@ final class HostLink {
                         + (failures > QUIET_AFTER ? " (failure " + failures + ")" : ""));
             }
             lastError = error;
-            try {
-                Thread.sleep(retryMs);
-            } catch (InterruptedException e) {
-                // stop() interrupted the sleep; go back to the top of the loop and exit
-            }
-            retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+            retryMs = backoff(retryMs);
         }
-        Log.i(TAG, "pipe thread stopped");
     }
 
-    /** Write thread: right after connecting, send the current F again (and R if there is one). */
-    private void resendState() {
-        RandomAccessFile p = pipe;
-        if (p == null) return;
+    private static long backoff(long delay) {
+        try {
+            Thread.sleep(delay);
+        } catch (InterruptedException e) {
+            // stop() interrupted the sleep.
+        }
+        return Math.min(delay * 2, MAX_RETRY_MS);
+    }
+
+    private void readFrames(Transport peer) throws IOException {
+        int version = HostProtocol.readHello(peer.input());
+        Transport loser;
+        synchronized (lock) {
+            if (stopped || active != null || (peer != pipe && peer != socket)) return;
+            active = peer;
+            if (peer == pipe) {
+                loser = socket;
+                socket = null;
+            } else {
+                loser = pipe;
+                pipe = null;
+                startWriting(peer);
+            }
+        }
+        closeQuietly(loser);
+        Log.i(TAG, "connected via " + peer.getClass().getSimpleName() + ", protocol v" + version);
+        while (active == peer) {
+            HostProtocol.Command command = HostProtocol.read(peer.input());
+            if (debug()) Log.d(TAG, "recv " + command);
+            if (command.type == HostProtocol.HELLO) continue;
+            main.post(() -> {
+                if (active == peer) listener.onHostCommand(command);
+            });
+        }
+    }
+
+    private boolean disconnect(Transport peer) {
+        boolean wasActive;
+        synchronized (lock) {
+            if (peer == pipe) pipe = null;
+            if (peer == socket) socket = null;
+            if (peer == outgoing) outgoing = null;
+            wasActive = peer == active;
+            if (wasActive) {
+                active = null;
+                lock.notifyAll();
+            }
+        }
+        closeQuietly(peer);
+        return wasActive;
+    }
+
+    /** Called under lock. Never redirect a queued write to a later connection. */
+    private void startWriting(Transport peer) {
+        outgoing = peer;
         State s = state;
-        write(p, HostProtocol.focus(s.active, s.inputType, s.imeOptions));
-        if (s.cursor != null) write(p, HostProtocol.cursor(s.cursor[0], s.cursor[1], s.cursor[2], s.cursor[3]));
+        submit(() -> {
+            if (outgoing != peer) return;
+            write(peer, HostProtocol.focus(s.active, s.inputType, s.imeOptions));
+            if (s.cursor != null) write(peer, HostProtocol.cursor(s.cursor[0], s.cursor[1], s.cursor[2], s.cursor[3]));
+        });
     }
 
-    /** Dropped while not connected: resendState sends the latest state after connecting. */
     private void send(byte[] frame) {
-        submit(() -> {
-            RandomAccessFile p = pipe;
-            if (p != null) write(p, frame);
-        });
+        synchronized (lock) {
+            Transport peer = outgoing;
+            if (peer == null || stopped) return;
+            submit(() -> {
+                if (outgoing == peer) write(peer, frame);
+            });
+        }
     }
 
     private void submit(Runnable task) {
@@ -217,18 +313,18 @@ final class HostLink {
         }
     }
 
-    /** Write thread. If a write fails, close the pipe; the read thread sees it on read and reconnects. */
-    private void write(RandomAccessFile p, byte[] frame) {
+    /** Write thread. Close on failure to wake the reader. */
+    private void write(Transport p, byte[] frame) {
         try {
             p.write(frame);
             if (debug()) Log.d(TAG, "send " + HostProtocol.describe(frame));
         } catch (IOException e) {
             if (!stopped) Log.i(TAG, "write failed: " + e);
-            closeQuietly(p);
+            disconnect(p);
         }
     }
 
-    private static void closeQuietly(RandomAccessFile p) {
+    private static void closeQuietly(Closeable p) {
         if (p == null) return;
         try {
             p.close();

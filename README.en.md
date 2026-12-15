@@ -13,6 +13,9 @@ and the editing keys, and the IME hands them to the current edit field through `
 - On an old emulator without this service it neither crashes nor busy-waits: when it cannot connect, it reconnects with backoff at 1 s, 2 s, 4 s... capped at 30 s.
 - It requests no permissions and stores no data. minSdk 30, targetSdk 34. License: AGPL-3.0-or-later.
 
+The guest IME also supports the abstract local socket `modavd_ime` for the new engine. It shares the [v1 protocol](docs/protocol-v1.en.md#connection) with the classic pipe.
+Host integration and device testing are pending. After forwarding through the instance’s dedicated adb server, run `python scripts/ime_socket_probe.py <port>` to read text mode. See the script header for examples.
+
 Usage and development notes are on the ModAVD documentation site: [The host IME](https://modavd.github.io/en/guide/changes#ime), [Develop: the host IME](https://modavd.github.io/en/develop/ime).
 
 ## Requirements
@@ -108,8 +111,9 @@ The build pins Temurin 25.0.4.1+1, build-tools 36.1.0 and android-36 (it checks 
 
 | Path | Contents |
 | --- | --- |
-| `ime/` | The product APK: `HostImeService` (the input method service), `HostLink` (the connection thread and the write thread), `HostProtocol` (frame encoding and decoding) |
+| `ime/` | The product APK: `HostImeService` (the input method service), `HostLink` (channel selection and I/O), `PipeTransport` and `LocalSocketTransport` (transports), `HostProtocol` (frame encoding and decoding) |
 | `ime/test/ProtocolTest.java` | The protocol self-test on the host JVM, with the expected values hand-written in hex from the spec; `build.ps1` runs it before packaging, and CI runs it too |
+| `ime/test/TransportTest.java` | Tests both transports on the host JVM with temporary files and in-memory streams, including split frames, coalesced frames and disconnects |
 | `testapp/` | The test APK `org.modavd.ime.testapp`, not distributed with the product |
 | `docs/protocol-v1.en.md` (English), `docs/protocol-v1.md` (Chinese) | Channel protocol v1 |
 | `build.ps1` | The build script (Windows, pwsh 7.2 or newer) |
@@ -166,7 +170,7 @@ try {
 }
 ```
 
-- It first runs the protocol self-test `ProtocolTest` on the host JVM (`-SkipTest` skips it), then builds both APKs.
+- It first runs `ProtocolTest` and `TransportTest` on the host JVM (`-SkipTest` skips it), then builds both APKs.
 - The output goes to `out\`: `modavd-ime.apk`, `modavd-ime-testapp.apk`, `SHA256SUMS.txt`. Intermediate files are in `out\obj\` and are rebuilt every time. `-OutDir` changes the location.
 - Signing uses the development key `out\keys\dev.p12` by default (its password is in `dev.p12.pass` in the same folder). If it does not exist, it is generated with the JDK's keytool.
   `-KeyStore` (PKCS12), `-KeyAlias` and `-KeyPassFile` let you use another key.

@@ -9,7 +9,7 @@
 #   pwsh -NoProfile -File .\build.ps1
 #
 # 产物：<OutDir>\modavd-ime.apk、<OutDir>\modavd-ime-testapp.apk、<OutDir>\SHA256SUMS.txt；中间文件在 <OutDir>\obj\
-# （每次重建）。OutDir 默认是仓库里的 out\。打包前先在宿主 JVM 上跑协议自测 ProtocolTest（-SkipTest 跳过）。
+# （每次重建）。OutDir 默认是仓库里的 out\。打包前先在宿主 JVM 上跑协议和传输自测（-SkipTest 跳过）。
 # 签名：-KeyStore（PKCS12，别名 -KeyAlias），口令从 -KeyPassFile 读，默认 <KeyStore>.pass。KeyStore 默认是开发密钥
 # out\keys\dev.p12，密钥库不存在时用 JDK 的 keytool 生成，口令随机写进口令文件。out\ 和 *.p12、*.pass 都在
 # .gitignore 里：密钥和产物绝不进 git。
@@ -107,10 +107,15 @@ if (-not (Test-Path -LiteralPath $KeyStore)) {
 if (-not $SkipTest) {
     $testDir = Join-Path $objRoot 'prototest'
     if (Test-Path -LiteralPath $testDir) { Remove-Item -LiteralPath $testDir -Recurse -Force }
-    Invoke-Tool $javac @('--release', '17', '-encoding', 'UTF-8', '-Xlint:all', '-d', $testDir,
+    Invoke-Tool $javac @('--release', '17', '-encoding', 'UTF-8', '-Xlint:all', '-classpath', $AndroidJar, '-d', $testDir,
         (Join-Path $PSScriptRoot 'ime\src\org\modavd\ime\HostProtocol.java'),
-        (Join-Path $PSScriptRoot 'ime\test\ProtocolTest.java'))
+        (Join-Path $PSScriptRoot 'ime\src\org\modavd\ime\Transport.java'),
+        (Join-Path $PSScriptRoot 'ime\src\org\modavd\ime\PipeTransport.java'),
+        (Join-Path $PSScriptRoot 'ime\src\org\modavd\ime\LocalSocketTransport.java'),
+        (Join-Path $PSScriptRoot 'ime\test\ProtocolTest.java'),
+        (Join-Path $PSScriptRoot 'ime\test\TransportTest.java'))
     Invoke-Tool $java @('-cp', $testDir, 'org.modavd.ime.ProtocolTest')
+    Invoke-Tool $java @('-cp', $testDir, 'org.modavd.ime.TransportTest')
 }
 
 # ---- 编一个 APK，返回签好的路径 ----
