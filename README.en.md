@@ -96,7 +96,7 @@ How to verify (`verify-release` does exactly this, and you can follow the same s
   exactly one signer, v3 verification passes, and the certificate digest is the value in the next section.
 - You cannot compare against the unsigned `aligned.apk` directly: apksigner rewrites the entry alignment when it signs, so the offsets of all later entries change.
 
-CI (`ci.yml`) runs only on pull requests and manual triggers: the protocol self-test, building both APKs on Windows, the privacy scan, and the commit author check.
+CI (`ci.yml`) runs only on pull requests and manual triggers: the protocol self-test, building both APKs on Windows, and the privacy scan.
 The build pins Temurin 25.0.4.1+1, build-tools 36.1.0 and android-36 (it checks the SHA-256 of `android.jar`).
 
 ## Signing certificate of the official APK
@@ -117,7 +117,7 @@ The build pins Temurin 25.0.4.1+1, build-tools 36.1.0 and android-36 (it checks 
 | `testapp/` | The test APK `org.modavd.ime.testapp`, not distributed with the product |
 | `docs/protocol-v1.en.md` (English), `docs/protocol-v1.md` (Chinese) | Channel protocol v1 |
 | `build.ps1` | The build script (Windows, pwsh 7.2 or newer) |
-| `scripts/` | The CI privacy scan and author check, and the release and verification scripts |
+| `scripts/` | The CI privacy scan, and the release and verification scripts |
 | `release/` | The release notes and `SHA256SUMS.txt` of each version |
 
 ## Building
@@ -260,7 +260,7 @@ The test APK is signed with the same key as the product APK. It is for testing o
 - Report problems and suggest features in the [Issues](https://github.com/ModAVD/ModAVD/issues) of the ModAVD repository, and pick "Host IME"; this repository only takes PRs.
 - There is only one maintainer, and replies may take a few days. Open an issue in the ModAVD repository to discuss before you change anything, and say what you want to change and why. A big PR that was not discussed first may not be merged.
 - A protocol change needs the host and the guest to change together, and it can only add new types, never change the format of existing ones. Please discuss it in an issue first.
-- Put your own name or a pseudonym on your commits, and use your GitHub noreply address as the email (`<id>+<username>@users.noreply.github.com`).
+- Put your own name or a pseudonym on your commits, and preferably use your GitHub noreply address as the email (`<id>+<username>@users.noreply.github.com`).
 - When you add or change a workflow: pin third-party actions to a 40-character commit SHA, do not use `pull_request_target`, and do not use self-hosted runners.
 - The README comes in two versions, Chinese (`README.md`) and English (`README.en.md`), which match section by section. If you change one, change the other in the same PR. If you can write only one language, say so in the PR and the maintainer will fill in the other.
 - The other conventions (attribution, license, AI tools, how to report security issues) are the same as ModAVD's; see ModAVD's

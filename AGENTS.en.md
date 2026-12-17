@@ -11,12 +11,12 @@ AI tools working in this repository (Codex, Claude Code and others) read this fi
 - `ime/` is the product IME (`src/` is the source, `test/ProtocolTest.java` is the protocol self-test that runs on the host JVM). `testapp/` is the test APK and is not shipped with the product.
 - `docs/` holds the channel protocol: `protocol-v1.md` (Chinese) and `protocol-v1.en.md` (English).
 - `build.ps1` builds the APKs (Windows, PowerShell 7.2 or newer, JDK 17 or newer, and `build-tools;36.1.0` and `platforms;android-36` from the Android SDK). There is no Gradle.
-- `scripts/` has the CI checks (`privacy.py`, `repo_checks.py`), the release script `release-local.ps1` and the verification script `verify_release_apk.py`. `release/` has the release notes of each version.
+- `scripts/` has the CI check (`privacy.py`), the release script `release-local.ps1` and the verification script `verify_release_apk.py`. `release/` has the release notes of each version.
 - `changelog.d/` holds the release note lines; see `changelog.d/README.md`.
 
 ## What to change
 
-- `.github/`, `scripts/repo_checks.py`, `scripts/privacy.py`, `scripts/release-local.ps1`, `scripts/verify_release_apk.py` and `release/` are high-risk paths (see `.github/CODEOWNERS`). Open an issue to discuss before you change them.
+- `.github/`, `scripts/privacy.py`, `scripts/release-local.ps1`, `scripts/verify_release_apk.py` and `release/` are high-risk paths (see `.github/CODEOWNERS`). Open an issue to discuss before you change them.
 - A protocol change needs the host and the guest to change together, and it can only add new types, never change the format of existing ones. Open an issue first, and change both the Chinese and the English protocol files in `docs/`.
 - The signing, checksum and release flow of the official APK must not be changed to download things from the network or to generate an official key. The official signing key is read only from the maintainer's private path; do not copy it into the repository or a test directory, and it never goes into CI.
 - Never put keys into git: `out/`, `*.p12` and `*.pass` are all in `.gitignore`.
@@ -42,6 +42,6 @@ AI tools working in this repository (Codex, Claude Code and others) read this fi
   ```
 
   To build the whole APK, run `pwsh -NoProfile -File .\build.ps1` (it needs the Android SDK; see the README).
-- Script changes: for a `.ps1`, at least run a PowerShell parser check; for a `.py`, at least `py_compile`. If you changed a script in `scripts/`, run its test (`scripts/test_verify_release_apk.py`, `scripts/test_repo_checks.py`, `scripts/test_android_sdk_fallback.ps1`).
-- The other CI checks also run locally: `python scripts/privacy.py . --allowlist scripts/privacy-allowlist.json` and `python scripts/repo_checks.py`.
+- Script changes: for a `.ps1`, at least run a PowerShell parser check; for a `.py`, at least `py_compile`. If you changed a script in `scripts/`, run its test (`scripts/test_verify_release_apk.py`, `scripts/test_android_sdk_fallback.ps1`).
+- The other CI checks also run locally: `python scripts/privacy.py . --allowlist scripts/privacy-allowlist.json`.
 - In the PR, state the checks you actually ran, the conditions and the results, and the known limits; say plainly what was not tested.

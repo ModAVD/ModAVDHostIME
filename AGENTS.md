@@ -11,12 +11,12 @@
 - `ime/` 是正式输入法（`src/` 是源码，`test/ProtocolTest.java` 是宿主 JVM 上的协议自测），`testapp/` 是测试 APK，不随产品发。
 - `docs/` 是通道协议说明：`protocol-v1.md`（中文）和 `protocol-v1.en.md`（英文）。
 - `build.ps1` 负责构建（Windows、PowerShell 7.2 以上、JDK 17 以上、Android SDK 的 `build-tools;36.1.0` 和 `platforms;android-36`），不用 Gradle。
-- `scripts/` 是 CI 检查（`privacy.py`、`repo_checks.py`）、发布脚本 `release-local.ps1` 和校验脚本 `verify_release_apk.py`；`release/` 是各版本的发布说明。
+- `scripts/` 是 CI 检查（`privacy.py`）、发布脚本 `release-local.ps1` 和校验脚本 `verify_release_apk.py`；`release/` 是各版本的发布说明。
 - `changelog.d/` 放更新说明，写法见 `changelog.d/README.md`。
 
 ## 改哪里
 
-- `.github/`、`scripts/repo_checks.py`、`scripts/privacy.py`、`scripts/release-local.ps1`、`scripts/verify_release_apk.py`、`release/` 是高风险路径（见 `.github/CODEOWNERS`），动之前先开 issue 商量。
+- `.github/`、`scripts/privacy.py`、`scripts/release-local.ps1`、`scripts/verify_release_apk.py`、`release/` 是高风险路径（见 `.github/CODEOWNERS`），动之前先开 issue 商量。
 - 协议改动要宿主和客体一起改，只能加新类型，不能改已有类型的格式：先开 issue 商量，并同步改 `docs/` 里的中英两份协议。
 - 正式 APK 的签名、摘要和发布流程不能改成联网下载或自动生成正式密钥。正式签名密钥只从维护者私有路径读取，不复制到仓库或测试目录，也不进 CI。
 - 不把密钥放进 git：`out/`、`*.p12`、`*.pass` 都在 `.gitignore` 里。
@@ -42,6 +42,6 @@
   ```
 
   要编整个 APK 就跑 `pwsh -NoProfile -File .\build.ps1`（需要 Android SDK，细则见 README）。
-- 脚本改动：`.ps1` 至少做 PowerShell 解析检查，`.py` 至少 `py_compile`；改了 `scripts/` 里的校验脚本，就跑对应的测试（`scripts/test_verify_release_apk.py`、`scripts/test_repo_checks.py`、`scripts/test_android_sdk_fallback.ps1`）。
-- 其余 CI 检查本地也能跑：`python scripts/privacy.py . --allowlist scripts/privacy-allowlist.json`、`python scripts/repo_checks.py`。
+- 脚本改动：`.ps1` 至少做 PowerShell 解析检查，`.py` 至少 `py_compile`；改了 `scripts/` 里的校验脚本，就跑对应的测试（`scripts/test_verify_release_apk.py`、`scripts/test_android_sdk_fallback.ps1`）。
+- 其余 CI 检查本地也能跑：`python scripts/privacy.py . --allowlist scripts/privacy-allowlist.json`。
 - PR 里写明实际运行过的检查、条件和结果，以及已知限制；没测的照实写没测。
