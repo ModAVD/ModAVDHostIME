@@ -96,7 +96,7 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，ModAVD 发版时钉�
   只有一个签名者、v3 验证通过、证书摘要是下一节的值。
 - 不能直接拿未签名的 `aligned.apk` 比：apksigner 签名时会改写条目对齐，后面条目的偏移都会变。
 
-CI（`ci.yml`）只在 Pull Request 和手动触发时跑：协议自测、在 Windows 上编两个 APK、隐私扫描、提交作者检查。
+CI（`ci.yml`）只在 Pull Request 和手动触发时跑：协议自测、在 Windows 上编两个 APK、隐私扫描。
 构建钉住 Temurin 25.0.4.1+1、build-tools 36.1.0 和 android-36（核对 `android.jar` 的 SHA-256）。
 
 ## 官方 APK 的签名证书
@@ -117,7 +117,7 @@ CI（`ci.yml`）只在 Pull Request 和手动触发时跑：协议自测、在 W
 | `testapp/` | 测试 APK `org.modavd.ime.testapp`，不随产品分发 |
 | `docs/protocol-v1.md`（中文）、`docs/protocol-v1.en.md`（英文） | 通道协议 v1 |
 | `build.ps1` | 构建脚本（Windows，pwsh 7.2 以上） |
-| `scripts/` | CI 的隐私扫描、作者检查，发版和核对脚本 |
+| `scripts/` | CI 的隐私扫描，发版和核对脚本 |
 | `release/` | 各版本的发布说明和 `SHA256SUMS.txt` |
 
 ## 构建
@@ -260,7 +260,7 @@ am start -n org.modavd.ime.testapp/.MainActivity [--es focus text|password|raw] 
 - 报问题、提建议都到 ModAVD 仓库的 [Issues](https://github.com/ModAVD/ModAVD/issues)，选上「宿主输入法」；本仓库只收 PR。
 - 只有一个维护者，回复可能要几天。改动前先在 ModAVD 仓库开 issue 商量，写清要改什么、为什么；没商量过的大 PR 可能不合。
 - 改协议要宿主、客体两边一起改，只能加新类型、不改已有类型的格式，请先在 issue 里讨论。
-- 提交署你自己的名字或化名，邮箱用你的 GitHub noreply 地址（`<编号>+<登录名>@users.noreply.github.com`）。
+- 提交署你自己的名字或化名，邮箱建议用你的 GitHub noreply 地址（`<编号>+<登录名>@users.noreply.github.com`）。
 - 新加或修改 workflow：第三方 action 钉到 40 位提交 SHA，不用 `pull_request_target`，不用自托管 runner。
 - README 有中文（`README.md`）和英文（`README.en.md`）两份，逐节对应：改了一份，就在同一个 PR 里把另一份也改了；只会写一种语言的，在 PR 里说一声，由维护者补上。
 - 其余约定（署名、许可、AI 工具、安全问题怎么报）和 ModAVD 一样，见 ModAVD 的
