@@ -39,6 +39,8 @@ jobs:
     if: github.repository == 'ModAVD/ModAVDHostIME'
     needs: prepare
     runs-on: windows-2025
+    # 签名密钥只在这个 environment 里，它只允许 main 用（ModAVD/ModAVD#732）
+    environment: release-signing
     timeout-minutes: 25
     permissions:
       contents: read
