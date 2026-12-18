@@ -18,7 +18,7 @@ AI tools working in this repository (Codex, Claude Code and others) read this fi
 
 - `.github/`, `scripts/privacy.py`, `scripts/release-local.ps1`, `scripts/verify_release_apk.py`, release metadata or signing, and `release/` are high-risk areas (see `.github/CODEOWNERS`). Agree on scope in an issue before changing them.
 - A protocol change needs the host and the guest to change together, and it can only add new types, never change the format of existing ones. Open an issue first, and change both the Chinese and the English protocol files in `docs/`.
-- Official signing uses secrets of the `release-signing` environment (main only), read only in the build job’s signing step on the release workflow. Delete temporary key and password files; never log, commit, or upload them. Do not download or generate an official key. `release-local.ps1 -SignOnly` is an emergency fallback when CI is unavailable.
+- Official signing uses secrets of the `release-signing` environment, read only in the build job’s signing step on the release workflow after validation of the tag and main ancestry. Delete temporary key and password files; never log, commit, or upload them. Do not download or generate an official key. `release-local.ps1 -SignOnly` is an emergency fallback when CI is unavailable.
 - Release independently by pushing a `vX.Y.Z` tag from a merged commit on official `main`. Bump minor for `feat`/`remove` and patch for `fix`/`change` only; major is a maintainer decision. See the README for the full procedure.
 - Never put keys into git: `out/`, `*.p12` and `*.pass` are all in `.gitignore`.
 - Workflows: pin third-party actions to a full 40-character commit SHA, do not use `pull_request_target`, and do not use self-hosted runners.
