@@ -53,7 +53,7 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，发版时在整包清
 gh workflow run release.yml --repo ModAVD/ModAVDHostIME --ref main -f version=1.1.0
 ```
 
-发版 workflow 检查版本文件和 tag，再以固定工具链构建。正式密钥和口令是组织 secret（`MODAVD_SIGNING_P12_B64`、
+发版 workflow 检查版本文件和 tag，再以固定工具链构建。正式密钥和口令是 `release-signing` environment（只允许 main 用）的 secret（`MODAVD_SIGNING_P12_B64`、
 `MODAVD_SIGNING_P12_PASS`），只给构建 job 的签名步骤；临时密钥库、口令文件用完删除。核对正式证书后只上传
 `modavd-ime.apk`。发布 job 生成说明和 `SHA256SUMS.txt` 后发正式 GitHub Release，不先提交 `release/<版本>.*`；
 `release/` 里的历史文件保留，不用来给新版本做前置检查。

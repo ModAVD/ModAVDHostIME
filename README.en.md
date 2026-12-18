@@ -56,7 +56,7 @@ Once the updated version file has been merged to `main`, the maintainer manually
 gh workflow run release.yml --repo ModAVD/ModAVDHostIME --ref main -f version=1.1.0
 ```
 
-The workflow checks the version file and tags, then builds with the pinned toolchain. The official key and password are organization secrets
+The workflow checks the version file and tags, then builds with the pinned toolchain. The official key and password are secrets of the `release-signing` environment, which only `main` may use
 (`MODAVD_SIGNING_P12_B64`, `MODAVD_SIGNING_P12_PASS`) available only to the signing step in the build job. It deletes the temporary keystore
 and password file after use. Once the official certificate is verified, it uploads only `modavd-ime.apk`. The publish job generates the notes
 and `SHA256SUMS.txt` and creates a public GitHub Release. It does not require a `release/<version>.*` commit; the historical files in `release/`
