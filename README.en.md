@@ -27,7 +27,7 @@ Usage and development notes are on the ModAVD documentation site: [The host IME]
 
 The host IME is versioned and released in this repository. ModAVD takes the asset from a pinned component release; users still get it with the package.
 
-- The starting version is `1.1.0`, tagged `v1.1.0`. In `ime/AndroidManifest.xml`, set `versionName` to the version and
+- The starting version is `1.1.0`, tagged `v1.1.0`. The committed manifest holds a development version, not a release input. CI sets `versionName` from the tag and
   `versionCode = major × 10000 + minor × 100 + patch` (minor and patch are both below 100; 1.1.0 is 10100).
   The manager uses `versionCode` to decide whether to upgrade.
 - A `feat` or `remove` bumps minor and resets patch; a release with only `fix` or `change` bumps patch.
@@ -50,17 +50,19 @@ To keep using a build of your own, set `versionCode` in `ime/AndroidManifest.xml
 
 ## Releasing and verifying
 
-Once the updated version file has been merged to `main`, the maintainer manually dispatches the release workflow in the organization repository. Pushing a tag does not publish an APK.
+Contributors with Write access can release by pushing a new `vX.Y.Z` tag on a merged commit of the organization repository's `main`. No version-bump PR is needed. Make sure all user-visible changes have bilingual `changelog.d/` fragments. Bump minor for an addition (`feat`) or removal (`remove`), patch for fixes (`fix`) or changes (`change`) only, and major only at the maintainer's direction.
+
+Replace `vX.Y.Z` with the new version and run from the intended `main` commit, with `origin` pointing to the organization repository:
 
 ```sh
-gh workflow run release.yml --repo ModAVD/ModAVDHostIME --ref main -f version=1.1.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-The workflow checks the version file and tags, then builds with the pinned toolchain. The official key and password are secrets of the `release-signing` environment, which only `main` may use
-(`MODAVD_SIGNING_P12_B64`, `MODAVD_SIGNING_P12_PASS`) available only to the signing step in the build job. It deletes the temporary keystore
-and password file after use. Once the official certificate is verified, it uploads only `modavd-ime.apk`. The publish job generates the notes
-and `SHA256SUMS.txt` and creates a public GitHub Release. It does not require a `release/<version>.*` commit; the historical files in `release/`
-remain unchanged.
+Do not create a draft Release in the web UI to make the tag. CI accepts only tags on `main` history, uses the existing tag, and generates the notes added since the previous tag and `SHA256SUMS.txt`.
+
+`gh release create` first creates a draft while uploading assets. If an upload fails and leaves that draft behind, delete only the draft Release (keep the existing tag), then retry the workflow.
+
+Release CI sets `versionName` and `versionCode` from the tag before building with the fixed toolchain. The files in `release/` are historical. The `release-signing` environment exposes its official signing secrets only to the signing step after tag validation; CI cleans up temporary signing files, checks the certificate and uploads only the signed `modavd-ime.apk`.
 
 The release workflow calls the read-only `verify-release.yml` after publication. A Release created with the built-in Actions token does not
 trigger a separate `release: published` run. Verification still handles independent published events and may be rerun manually for a published tag:
@@ -75,7 +77,7 @@ directory and verifies v3, the single signer, and the official certificate on th
 directly: signing changes entry alignment.
 
 `scripts/release-local.ps1` is emergency local signing only when CI is unavailable, not the old draft release process. The maintainer can
-use `-SignOnly -Commit <commit> -Out <output APK>` with `-FormalKeyStore`, `-FormalKeyAlias`, and `-FormalKeyPassFile`.
+use `-SignOnly -Commit <commit> -Version X.Y.Z -Out <output APK>` with `-FormalKeyStore`, `-FormalKeyAlias`, and `-FormalKeyPassFile`.
 It fails if the official key is missing rather than generating a replacement; this mode creates no tag or Release.
 
 Regular `ci.yml` runs the protocol tests, Windows APK build, and privacy scan. Builds and reproducibility checks use Temurin 25.0.4.1+1,
@@ -160,7 +162,7 @@ try {
 - **Never put keys into git**: `out/`, `*.p12` and `*.pass` are all in `.gitignore`.
 - The code uses only APIs of API 34 and below. It compiles against the android-36 `android.jar`, which is used only at compile time and does not go into the APK.
 
-Reproducing the historical APK still requires a fixed time zone; CI uses `TZ=CET-1`. Update `versionName` and `versionCode` together
+Reproducing the historical APK still requires a fixed time zone; CI uses `TZ=CET-1`. Apply the tag version before rebuilding a tag-driven release; update `versionName` and `versionCode` together only for local experiments
 as described under Versions. The official signing build uses `-ImeOnly` to build the product APK without signing the test APK.
 
 To run only the protocol self-test (works on any system with JDK 17 or newer):

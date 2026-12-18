@@ -1,12 +1,8 @@
 name: Release HostIME
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Component version (X.Y.Z, without v)
-        required: true
-        type: string
+  push:
+    tags: ['v*']
 
 permissions: {}
 concurrency:
@@ -15,40 +11,45 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'ModAVD/ModAVDHostIME'
+    if: github.repository == 'ModAVD/ModAVDHostIME' && github.event.created && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+      previous: ${{ steps.tag.outputs.previous }}
     steps:
-      - name: Checkout the dispatched commit
+      - name: Checkout the triggering commit with main and tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check release version
+      - name: Verify the tag, source commit, and numeric release order
+        id: tag
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          python3 -B -I -X utf8 scripts/release_metadata.py check "$VERSION" "$GITHUB_REF" "$GITHUB_SHA"
+          python3 -B -I -X utf8 scripts/tag_release.py check "$TAG" "$GITHUB_REF" "$GITHUB_SHA" --output "$GITHUB_OUTPUT" --android
 
   build:
     if: github.repository == 'ModAVD/ModAVDHostIME'
     needs: prepare
     runs-on: windows-2025
-    # 签名密钥只在这个 environment 里，它只允许 main 用（ModAVD/ModAVD#732）
+    # Signing secrets are scoped to this environment; the tag validator must pass first.
     environment: release-signing
     timeout-minutes: 25
     permissions:
       contents: read
     steps:
-      - name: Checkout the dispatched commit
+      - name: Checkout the validated tag commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
       - name: Set up Temurin 25.0.4.1+1
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -61,6 +62,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (& java -version 2>&1 | Out-String)
           if ($version -notmatch '25\.0\.4\.1\+1') { throw '需要 Temurin 25.0.4.1+1 / Temurin 25.0.4.1+1 required' }
+      - name: Apply the tag version to the build manifest
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: python -B -I -X utf8 scripts/tag_release.py android-version $env:TAG ime/AndroidManifest.xml
       - name: Build and sign HostIME
         shell: pwsh
         env:
@@ -117,16 +123,16 @@ jobs:
 
   publish:
     if: github.repository == 'ModAVD/ModAVDHostIME'
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - name: Checkout the dispatched commit
+      - name: Checkout the validated tag commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - name: Download signed APK
@@ -137,57 +143,36 @@ jobs:
       - name: Generate the release notes and checksums
         shell: bash
         env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          python3 -B -I -X utf8 scripts/release_metadata.py check "$VERSION" "$GITHUB_REF" "$GITHUB_SHA"
-          out="$RUNNER_TEMP/hostime-release"
-          python3 -B -I -X utf8 scripts/release_metadata.py metadata --asset "$out/modavd-ime.apk" --output "$out"
-      - name: Publish the release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          PREVIOUS: ${{ needs.prepare.outputs.previous }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/hostime-release"
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "ModAVDHostIME $VERSION" --notes-file "$out/release-notes.md" \
-            "$out/modavd-ime.apk" "$out/SHA256SUMS.txt"
-      - name: Verify the published tag points to the dispatch commit
+          python3 -B -I -X utf8 scripts/release_metadata.py metadata --previous "$PREVIOUS" --asset "$out/modavd-ime.apk" --output "$out"
+      - name: Publish from the existing validated tag and verify it again
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          endpoint="repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION"
-          for ((depth = 0; depth < 8; depth++)); do
-            object=$(gh api --hostname github.com "$endpoint" --jq '.object | [.type, .sha] | @tsv')
-            IFS=$'\t' read -r type sha <<< "$object"
-            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-            case "$type" in
-              commit)
-                if [[ "$sha" != "$GITHUB_SHA" ]]; then
-                  echo "Published tag v$VERSION does not point to the workflow commit." >&2
-                  exit 1
-                fi
-                exit 0
-                ;;
-              tag) endpoint="repos/$GITHUB_REPOSITORY/git/tags/$sha" ;;
-              *) break ;;
-            esac
-          done
-          echo "Published tag v$VERSION does not resolve to a commit." >&2
-          exit 1
+          python3 -B -I -X utf8 scripts/tag_release.py verify-remote "$TAG" "$TARGET" --check-order
+          # Reject every existing Release for this tag, including drafts.
+          release_tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$TAG" <<< "$release_tags"; then
+            echo "::error::Release already exists"; exit 1
+          fi
+          gh release create "$TAG" --repo "github.com/$GITHUB_REPOSITORY" --verify-tag \
+            --title "ModAVDHostIME $VERSION" --notes-file "$RUNNER_TEMP/hostime-release/release-notes.md" "$RUNNER_TEMP/hostime-release/modavd-ime.apk" "$RUNNER_TEMP/hostime-release/SHA256SUMS.txt"
+          python3 -B -I -X utf8 scripts/tag_release.py verify-remote "$TAG" "$TARGET"
 
   verify-published:
     if: github.repository == 'ModAVD/ModAVDHostIME'
-    needs: publish
+    needs: [prepare, publish]
     # A release created with GITHUB_TOKEN does not fire a new release workflow run.
     uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read
     with:
-      tag: v${{ inputs.version }}
+      tag: ${{ needs.prepare.outputs.tag }}

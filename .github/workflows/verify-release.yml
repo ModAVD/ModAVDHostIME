@@ -97,7 +97,13 @@ jobs:
           TZ: CET-1
         run: |
           $ErrorActionPreference = 'Stop'
-          # Build the tag exactly as it was, even if it predates the -ImeOnly argument.
+          # Tag-driven builds derive their APK version before signing. Historical
+          # tags (without the tag release helper) retain their committed version.
+          if (Test-Path -LiteralPath '.\tagged-source\scripts\tag_release.py') {
+            python -B -I -X utf8 '.\tagged-source\scripts\tag_release.py' android-version $env:TAG '.\tagged-source\ime\AndroidManifest.xml'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not set the tag version' }
+          }
+          # Build the tag even if it predates the -ImeOnly argument.
           $out = Join-Path $env:RUNNER_TEMP 'repro-build'
           & .\verifier\scripts\with-release-android-jar.ps1 {
             param($jar)
