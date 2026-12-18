@@ -1,0 +1,164 @@
+name: Release HostIME
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Component version (X.Y.Z, without v)
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: hostime-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'ModAVD/ModAVDHostIME'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -B -I -X utf8 scripts/release_metadata.py check "$VERSION" "$GITHUB_REF" "$GITHUB_SHA"
+
+  build:
+    if: github.repository == 'ModAVD/ModAVDHostIME'
+    needs: prepare
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Temurin 25.0.4.1+1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25.0.4+1.1'
+      - name: Check the release build tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (& java -version 2>&1 | Out-String)
+          if ($version -notmatch '25\.0\.4\.1\+1') { throw '需要 Temurin 25.0.4.1+1 / Temurin 25.0.4.1+1 required' }
+      - name: Build and sign HostIME
+        shell: pwsh
+        env:
+          TZ: CET-1
+          MODAVD_SIGNING_P12_B64: ${{ secrets.MODAVD_SIGNING_P12_B64 }}
+          MODAVD_SIGNING_P12_PASS: ${{ secrets.MODAVD_SIGNING_P12_PASS }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:MODAVD_SIGNING_P12_B64) -or
+              [string]::IsNullOrEmpty($env:MODAVD_SIGNING_P12_PASS)) {
+            throw '缺发布签名配置 / release signing configuration is missing'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP ("ime-signing-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $ks = Join-Path $dir 'official.p12'
+          $pass = Join-Path $dir 'official.pass'
+          try {
+            try {
+              [IO.File]::WriteAllBytes($ks, [Convert]::FromBase64String($env:MODAVD_SIGNING_P12_B64))
+              [IO.File]::WriteAllText($pass, $env:MODAVD_SIGNING_P12_PASS, [Text.UTF8Encoding]::new($false))
+            } catch {
+              throw '无法准备临时签名文件 / could not prepare temporary signing files'
+            } finally {
+              Remove-Item Env:MODAVD_SIGNING_P12_B64,Env:MODAVD_SIGNING_P12_PASS
+            }
+            if ((Get-Item -LiteralPath $ks).Length -eq 0) { throw '签名文件为空 / empty signing file' }
+            $tools = Join-Path $env:ANDROID_HOME 'build-tools\36.1.0'
+            $out = Join-Path $env:RUNNER_TEMP 'ime-build'
+            & .\scripts\with-release-android-jar.ps1 {
+              param($jar)
+              pwsh -NoProfile -File .\build.ps1 -ImeOnly -OutDir $out -BuildTools $tools -AndroidJar $jar -KeyStore $ks -KeyAlias modavd -KeyPassFile $pass
+              if ($LASTEXITCODE -ne 0) { throw "APK 构建签名失败 / APK build or signing failed ($LASTEXITCODE)" }
+            }
+          } finally {
+            foreach ($path in @($pass, $ks)) {
+              if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+            }
+            Remove-Item -LiteralPath $dir
+          }
+      - name: Verify the official signing certificate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $apk = Join-Path $env:RUNNER_TEMP 'ime-build\modavd-ime.apk'
+          $apksigner = Join-Path $env:ANDROID_HOME 'build-tools\36.1.0\apksigner.bat'
+          python -B -I -X utf8 scripts/verify_release_apk.py --certificate-only --release-apk $apk --apksigner $apksigner --certificate-sha256 d18cca3c1982149349f164d28e02490b2eb694e44d56834fa02a1062eb42e823
+          if ($LASTEXITCODE -ne 0) { throw "证书核对失败 / certificate verification failed ($LASTEXITCODE)" }
+      - name: Upload only the signed input method
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hostime-release
+          path: ${{ runner.temp }}/ime-build/modavd-ime.apk
+          if-no-files-found: error
+
+  publish:
+    if: github.repository == 'ModAVD/ModAVDHostIME'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download signed APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hostime-release
+          path: ${{ runner.temp }}/hostime-release
+      - name: Generate the release notes and checksums
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -B -I -X utf8 scripts/release_metadata.py check "$VERSION" "$GITHUB_REF" "$GITHUB_SHA"
+          out="$RUNNER_TEMP/hostime-release"
+          python3 -B -I -X utf8 scripts/release_metadata.py metadata --asset "$out/modavd-ime.apk" --output "$out"
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/hostime-release"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ModAVDHostIME $VERSION" --notes-file "$out/release-notes.md" \
+            "$out/modavd-ime.apk" "$out/SHA256SUMS.txt"
+
+  verify-published:
+    if: github.repository == 'ModAVD/ModAVDHostIME'
+    needs: publish
+    # A release created with GITHUB_TOKEN does not fire a new release workflow run.
+    uses: $/.github/workflows/verify-release.yml
+    permissions:
+      contents: read
+    with:
+      tag: v${{ inputs.version }}

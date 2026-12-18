@@ -25,18 +25,17 @@
 
 ## 版本
 
-宿主输入法在本仓库开发，随 ModAVD 整包一起发版，版本号跟整包走：
+宿主输入法在本仓库独立编号和发布，ModAVD 整包按钉住的组件版本取发布附件，用户仍随整包安装。
 
-- 上次发布以后 `main` 有新提交，下一版整包就重新发输入法，取那一版整包的版本 `0.N.P`（ModAVD 的 `tools/pubrel/chain-components.ps1` 在冻结时判断、改版本号）：tag 是 `v0.N.P`，APK 的
-  `versionName` 是 `0.N.P`，`versionCode` 是 `N*100+P`（比如 0.45.0 是 4500，0.45.2 是 4502）。管理器按 `versionCode` 判断要不要升级。
-- 上次发布以后 `main` 没有新提交的整包沿用上一版输入法，不打新 tag。所以输入法的版本号会跳号，但每个号都对得上一次整包发版。
-- 已发的 [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) 是旧规则（单独编号）下的第一个独立版本，保留不动：
-  `versionName 1.0`、`versionCode 1`，和 ModAVD 0.36.0 包里的 `components\modavd-ime.apk` 逐字节相同。
-  下次重新打包时直接按上面的规则改；`versionCode` 从 1 变成 `N*100+P`，仍然变大，管理器照常升级。
+- 起始版本为 `1.1.0`，tag 为 `v1.1.0`。`ime/AndroidManifest.xml` 中的 `versionName` 是版本号，
+  `versionCode = 主 × 10000 + 次 × 100 + 修订`（次、修订都小于 100；1.1.0 是 10100）。管理器按 `versionCode` 判断要不要升级。
+- 有 `feat` 或 `remove` 时升第二位并把修订清零；只有 `fix` 或 `change` 时升第三位；第一位只在维护者决定时改。
+- 历史 [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) 保留不动：`versionName 1.0`、`versionCode 1`，
+  和 ModAVD 0.36.0 包里的 `components\modavd-ime.apk` 逐字节相同。0.54.0 的 `versionCode` 是 5400，升级到 10100 不降级。
 
 ## 随 ModAVD 分发
 
-ModAVD 发布包照旧带着 `components\modavd-ime.apk`，ModAVD 发版时钉住它的 SHA-256。ModAVD 0.36.0 起，ModAVD 管理器每次开机自动处理：
+ModAVD 发布包照旧带着 `components\modavd-ime.apk`，发版时在整包清单里记录 APK 的 SHA-256。ModAVD 0.36.0 起，ModAVD 管理器每次开机自动处理：
 
 - 没装、已装的版本号（`versionCode`）比包里的旧，或版本号相同但内容和包里的不同（`base.apk` 的 SHA-256 不同）时装，不降级；
   读不出客体里 APK 的哈希时，版本号相同就当作已是最新；
@@ -48,56 +47,34 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，ModAVD 发版时钉�
 
 ## 发版和核对
 
-正式签名只在维护者本机做，正式密钥不进 CI。所以这里的发版不是「打 tag 自动出包」。输入法随整包发版，
-由 ModAVD 的发版脚本串起来，不再要求在整包之前先单独公开发布：
+版本文件更新合进 `main` 后，由维护者在组织仓库手动触发发版（不靠推 tag）：
 
-1. 冻结、打包时，维护者在本机对 `release/0.<N>` 上定下来的那个提交给这一版输入法正式签名（编未签名的 `aligned.apk`，
-   再用正式密钥单独签它，用 `release-local.ps1 -SignOnly -Commit <提交>`，见下面）。这时 tag 还不用存在，也不建草稿。
-   签好的 APK 进整包，ModAVD 钉住它的 SHA-256；全程只用这一份文件。
-2. 整包发版前，发版脚本打 `v0.N.P` tag，用本机签好的那份 APK 建草稿 Release（附件 `modavd-ime.apk` 和 `SHA256SUMS.txt`），
-   再触发 `verify-release` workflow（输入 tag）核草稿，证明草稿里的 APK 是从 tag 上的源码编出来的。
-3. 维护者对整包回「发」以后，脚本把草稿转成正式，再发整包。发布后附件不能再换，核对要在转正式前做完；
-   转正式时 `verify-release` 会再跑一遍复核。
+```sh
+gh workflow run release.yml --repo ModAVD/ModAVDHostIME --ref main -f version=1.1.0
+```
 
-`release-local.ps1`：
+发版 workflow 检查版本文件和 tag，再以固定工具链构建。正式密钥和口令是组织 secret（`MODAVD_SIGNING_P12_B64`、
+`MODAVD_SIGNING_P12_PASS`），只给构建 job 的签名步骤；临时密钥库、口令文件用完删除。核对正式证书后只上传
+`modavd-ime.apk`。发布 job 生成说明和 `SHA256SUMS.txt` 后发正式 GitHub Release，不先提交 `release/<版本>.*`；
+`release/` 里的历史文件保留，不用来给新版本做前置检查。
 
-- 一般的版本：从 tag `git archive` 出源码，用临时开发密钥跑 `build.ps1`，只取未签名的 `out\obj\ime\aligned.apk`，
-  再用正式密钥单独签这一个文件（`-FormalKeyStore`、`-FormalKeyAlias`、`-FormalKeyPassFile`）。密钥库和口令文件不存在就报错，
-  绝不生成新钥。测试 APK 不用正式密钥签。
-- 按提交只签名（冻结时用，随整包发的版本都走这条）：`-SignOnly -Commit <提交> -Out <APK 路径>`。从那个提交 `git archive`
-  编出来、正式签名、核对证书，把 APK 写到 `-Out`（已经存在就报错，不覆盖），打印提交的完整号和 APK 的 SHA-256。
-  不建 tag、不建 Release、不读 `release/<版本>.md`，也不碰 gh；提交要在本仓库里有（先 `git fetch`）。
-  这份 APK 之后原样用于建草稿，所以别再重编：
+发版 workflow 发布后直接调用只读 `verify-release.yml`；由 GitHub Actions 的内置 token 发出 Release 不会另触发
+`release: published`。独立发布事件仍可触发核对，也可以手动选已发布的 tag 重跑：
 
-  ```powershell
-  pwsh -NoProfile -File .\scripts\release-local.ps1 -SignOnly -Commit <release/0.N 上的提交> -Out <目录>\modavd-ime.apk `
-    -FormalKeyStore <密钥库> -FormalKeyAlias <别名> -FormalKeyPassFile <口令文件> -BuildTools <SDK 根>\build-tools\36.1.0
-  ```
+```sh
+gh workflow run verify-release.yml --repo ModAVD/ModAVDHostIME --ref main -f tag=v1.1.0
+```
 
-- 按 tag 编并建草稿（`-Tag v0.N.P`，不带 `-SignOnly`）：旧的单步模式，保留。
-- v1.0.0 不重新签名，直接用 0.36.0 包里那份，脚本先核对它等于 [release/1.0.0.SHA256SUMS.txt](release/1.0.0.SHA256SUMS.txt)：
+核对时比较两份 APK 签名块之外的字节。把 tag 源码编出的 `aligned.apk` 用一次性 RSA-4096 密钥签名
+（v1、v4 关，v2、v3 开；签名块 8192 字节），再用 `scripts/verify_release_apk.py` 比较 APK 条目与中央目录，
+并核发布 APK 的 v3 验证、唯一签名者和正式证书。不能直接拿未签名的 `aligned.apk` 比：签名会改写条目对齐。
 
-  ```powershell
-  pwsh -NoProfile -File .\scripts\release-local.ps1 -Tag v1.0.0 `
-    -UseExistingApk <0.36.0 包里的 modavd-ime.apk> -BuildTools <SDK 根>\build-tools\36.1.0
-  ```
+`scripts/release-local.ps1` 只作为 CI 不可用时的应急本机签名工具，不走旧的草稿发布流程。维护者可以用
+`-SignOnly -Commit <提交> -Out <输出 APK>`，并指定 `-FormalKeyStore`、`-FormalKeyAlias` 和
+`-FormalKeyPassFile`。缺正式密钥时会报错，不生成替代密钥；此模式不创建 tag 或 Release。
 
-- 没设 `ANDROID_HOME` 就要用 `-BuildTools` 指定 build-tools（签名、核对证书都要 apksigner）。`-WorkDir` 要给新目录或空目录。
-  `-DryRun` 只打印要执行的 `gh release create`，不调用 gh。
-- `SHA256SUMS.txt` 在打 tag 之前就有：v1.0.0 的 APK 早就有了，随整包发的版本在打包时已经签好。它和 `release/<版本>.md`
-  一起作为发版准备提交进组件的 `release/0.<N>`（v1.0.0 是 [release/1.0.0.SHA256SUMS.txt](release/1.0.0.SHA256SUMS.txt)），
-  Release 附件要和它一致。
-
-核对的办法（`verify-release` 就是这么做的，也可以自己照做）：正式签名的 APK 和 CI 编出的不可能逐字节相同，比的是签名以外的部分。
-
-- 用一次性 RSA-4096 密钥给 tag 源码编出的 `aligned.apk` 签名（v1 关，v2、v3 开，v4 关，和正式签名一样）。
-  RSA-4096 的签名块和正式版一样是 8192 字节，换别的长度偏移就对不上。
-- `scripts/verify_release_apk.py` 比较两边签名块之前的全部字节和中央目录，再用 `apksigner` 核对发布的 APK：
-  只有一个签名者、v3 验证通过、证书摘要是下一节的值。
-- 不能直接拿未签名的 `aligned.apk` 比：apksigner 签名时会改写条目对齐，后面条目的偏移都会变。
-
-CI（`ci.yml`）只在 Pull Request 和手动触发时跑：协议自测、在 Windows 上编两个 APK、隐私扫描。
-构建钉住 Temurin 25.0.4.1+1、build-tools 36.1.0 和 android-36（核对 `android.jar` 的 SHA-256）。
+常规 `ci.yml` 运行协议自测、Windows APK 构建和隐私扫描；构建和复现核对使用 Temurin 25.0.4.1+1、
+build-tools 36.1.0、哈希钉住的 android-36 r2 和 `TZ=CET-1`。
 
 ## 官方 APK 的签名证书
 
@@ -178,9 +155,8 @@ try {
 - **密钥绝不进 git**：`out/`、`*.p12`、`*.pass` 都在 `.gitignore` 里。
 - 代码只用 API 34 及以下的接口；编译用 android-36 的 `android.jar`，它只在编译时用，不进 APK。
 
-v1.0.0 为了逐字节复现历史 APK，构建时仍依赖本地时区；CI 的 APK job 使用 `TZ=CET-1`。以后改 APK
-时要在构建里固定 ZIP 条目时间并去掉这个依赖，同时按「版本」一节把 `versionName` 改成这一版整包的 `0.N.P`、
-`versionCode` 改成 `N*100+P`（例如 0.45.0 是 `versionName 0.45.0`、`versionCode 4500`）。
+为复现历史 APK，构建仍要固定时区，CI 使用 `TZ=CET-1`。按「版本」一节同时更新 `versionName` 和 `versionCode`。
+正式签名构建用 `-ImeOnly` 只编输入法 APK，不签测试 APK。
 
 只跑协议自测（任何系统都行，只要 JDK 17 以上）：
 

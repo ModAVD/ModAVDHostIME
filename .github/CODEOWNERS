@@ -14,4 +14,7 @@
 # Signing and release
 /scripts/release-local.ps1       @qiyinxi
 /scripts/verify_release_apk.py   @qiyinxi
+/scripts/release_metadata.py     @qiyinxi
+/scripts/with-release-android-jar.ps1 @qiyinxi
+/build.ps1                       @qiyinxi
 /release/                        @qiyinxi

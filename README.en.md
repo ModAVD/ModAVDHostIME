@@ -25,18 +25,20 @@ Usage and development notes are on the ModAVD documentation site: [The host IME]
 
 ## Versions
 
-The host IME is developed in this repository and released together with the ModAVD package; its version follows the package:
+The host IME is versioned and released in this repository. ModAVD takes the asset from a pinned component release; users still get it with the package.
 
-- When `main` has new commits since the IME's last release, the next package release releases the IME again with that package's version `0.N.P` (`tools/pubrel/chain-components.ps1` in ModAVD decides this at freeze and sets the version): the tag is `v0.N.P`, the APK's
-  `versionName` is `0.N.P`, and its `versionCode` is `N*100+P` (for example 4500 for 0.45.0, 4502 for 0.45.2). The manager decides on upgrades by `versionCode`.
-- A package release with no new commits on `main` since the IME's last release keeps the previous IME and makes no new tag. IME version numbers therefore skip, but each one matches a package release.
-- The existing [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) is the first standalone version, released under the old rule (numbered on its own), and stays as it is:
-  `versionName 1.0` and `versionCode 1`, byte-for-byte identical to `components\modavd-ime.apk` in the ModAVD 0.36.0 package.
-  The next rebuild follows the rule above directly; `versionCode` goes from 1 to `N*100+P`, which is still higher, so the manager upgrades as usual.
+- The starting version is `1.1.0`, tagged `v1.1.0`. In `ime/AndroidManifest.xml`, set `versionName` to the version and
+  `versionCode = major × 10000 + minor × 100 + patch` (minor and patch are both below 100; 1.1.0 is 10100).
+  The manager uses `versionCode` to decide whether to upgrade.
+- A `feat` or `remove` bumps minor and resets patch; a release with only `fix` or `change` bumps patch.
+  Change major only when the maintainer decides to.
+- The historical [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) stays as it is: `versionName 1.0`
+  and `versionCode 1`, byte-for-byte identical to `components\modavd-ime.apk` in ModAVD 0.36.0. Moving from 0.54.0
+  (version code 5400) to 10100 is an upgrade.
 
 ## Distribution with ModAVD
 
-The ModAVD release package still carries `components\modavd-ime.apk`, and ModAVD pins its SHA-256 when it releases. From ModAVD 0.36.0, the ModAVD manager handles it automatically on every boot:
+The ModAVD release package still carries `components\modavd-ime.apk`, and the package manifest records the APK's SHA-256. From ModAVD 0.36.0, the ModAVD manager handles it automatically on every boot:
 
 - It installs the IME when it is not installed, when the installed version number (`versionCode`) is older than the one in the package, or when the version numbers are equal but the content differs from the package (the SHA-256 of `base.apk` differs). It never downgrades.
   When it cannot read the hash of the APK in the guest, equal version numbers count as already up to date.
@@ -48,56 +50,36 @@ To keep using a build of your own, set `versionCode` in `ime/AndroidManifest.xml
 
 ## Releasing and verifying
 
-The official signing is done only on the maintainer's own machine, and the official key never goes into CI. So a release here is not "push a tag and get a package automatically". The IME is released with the package,
-driven by the ModAVD release script, and no longer has to be published on its own before the package:
+Once the updated version file has been merged to `main`, the maintainer manually dispatches the release workflow in the organization repository. Pushing a tag does not publish an APK.
 
-1. At freeze and packaging time, the maintainer signs this version of the IME on their own machine, for the commit settled on `release/0.<N>` (build the unsigned `aligned.apk`, then sign that one file with the official key, using
-   `release-local.ps1 -SignOnly -Commit <commit>`; see below). The tag does not have to exist yet, and no draft is created.
-   The signed APK goes into the package, and ModAVD pins its SHA-256. That one file is used throughout.
-2. Before the package release, the release script tags `v0.N.P`, creates a draft Release from the APK signed on the local machine (attachments `modavd-ime.apk` and `SHA256SUMS.txt`),
-   and triggers the `verify-release` workflow (input the tag) to check the draft. It proves that the APK in the draft was built from the source at the tag.
-3. After the maintainer approves the package release, the script publishes the draft, then the package. After publishing, the attachments cannot be replaced, so verification must be finished before that;
-   when the draft is published, `verify-release` runs once more as a double check.
+```sh
+gh workflow run release.yml --repo ModAVD/ModAVDHostIME --ref main -f version=1.1.0
+```
 
-`release-local.ps1`:
+The workflow checks the version file and tags, then builds with the pinned toolchain. The official key and password are organization secrets
+(`MODAVD_SIGNING_P12_B64`, `MODAVD_SIGNING_P12_PASS`) available only to the signing step in the build job. It deletes the temporary keystore
+and password file after use. Once the official certificate is verified, it uploads only `modavd-ime.apk`. The publish job generates the notes
+and `SHA256SUMS.txt` and creates a public GitHub Release. It does not require a `release/<version>.*` commit; the historical files in `release/`
+remain unchanged.
 
-- For a regular version: it runs `git archive` on the tag to get the source, runs `build.ps1` with a throwaway development key, takes only the unsigned `out\obj\ime\aligned.apk`,
-  and then signs that one file alone with the official key (`-FormalKeyStore`, `-FormalKeyAlias`, `-FormalKeyPassFile`). If the key store or the password file does not exist, it fails with an error
-  and never generates a new key. The test APK is not signed with the official key.
-- Sign only, by commit (used at freeze; every version released with the package takes this path): `-SignOnly -Commit <commit> -Out <APK path>`. It runs `git archive` on that commit,
-  builds, signs with the official key, checks the certificate, and writes the APK to `-Out` (it fails if the file already exists, and never overwrites), then prints the full commit id and the APK's SHA-256.
-  It creates no tag and no Release, does not read `release/<version>.md`, and does not call gh. The commit must exist in this repository (run `git fetch` first).
-  This APK is later used unchanged to create the draft, so do not rebuild it:
+The release workflow calls the read-only `verify-release.yml` after publication. A Release created with the built-in Actions token does not
+trigger a separate `release: published` run. Verification still handles independent published events and may be rerun manually for a published tag:
 
-  ```powershell
-  pwsh -NoProfile -File .\scripts\release-local.ps1 -SignOnly -Commit <commit on release/0.N> -Out <dir>\modavd-ime.apk `
-    -FormalKeyStore <key store> -FormalKeyAlias <alias> -FormalKeyPassFile <password file> -BuildTools <SDK root>\build-tools\36.1.0
-  ```
+```sh
+gh workflow run verify-release.yml --repo ModAVD/ModAVDHostIME --ref main -f tag=v1.1.0
+```
 
-- Build from a tag and create the draft (`-Tag v0.N.P`, without `-SignOnly`): the old one-step mode, kept as it was.
-- v1.0.0 is not re-signed. It uses the one from the 0.36.0 package as it is, and the script first checks that it matches [release/1.0.0.SHA256SUMS.txt](release/1.0.0.SHA256SUMS.txt):
+Verification compares the bytes outside the APK signing block. Sign the tag build's `aligned.apk` with a one-time RSA-4096 key
+(v1 and v4 off, v2 and v3 on; an 8192-byte signing block). Then `scripts/verify_release_apk.py` compares the APK entries and central
+directory and verifies v3, the single signer, and the official certificate on the published APK. Do not compare the unsigned `aligned.apk`
+directly: signing changes entry alignment.
 
-  ```powershell
-  pwsh -NoProfile -File .\scripts\release-local.ps1 -Tag v1.0.0 `
-    -UseExistingApk <modavd-ime.apk from the 0.36.0 package> -BuildTools <SDK root>\build-tools\36.1.0
-  ```
+`scripts/release-local.ps1` is emergency local signing only when CI is unavailable, not the old draft release process. The maintainer can
+use `-SignOnly -Commit <commit> -Out <output APK>` with `-FormalKeyStore`, `-FormalKeyAlias`, and `-FormalKeyPassFile`.
+It fails if the official key is missing rather than generating a replacement; this mode creates no tag or Release.
 
-- If `ANDROID_HOME` is not set, specify build-tools with `-BuildTools` (both signing and checking the certificate need apksigner). `-WorkDir` must be a new or empty directory.
-  `-DryRun` only prints the `gh release create` it would run, and does not call gh.
-- `SHA256SUMS.txt` exists before the tag: the APK of v1.0.0 existed long before, and a version released with the package is already signed at packaging time. It goes into the component's `release/0.<N>`
-  together with `release/<version>.md` as the release preparation commit (for v1.0.0, [release/1.0.0.SHA256SUMS.txt](release/1.0.0.SHA256SUMS.txt)),
-  and the Release attachments must match it.
-
-How to verify (`verify-release` does exactly this, and you can follow the same steps yourself): an officially signed APK cannot be byte-for-byte identical to the one CI builds, so what gets compared is the part outside the signature.
-
-- Sign the `aligned.apk` built from the tag's source with a one-time RSA-4096 key (v1 off, v2 and v3 on, v4 off, the same as the official signing).
-  The signing block of an RSA-4096 signature is 8192 bytes, the same as the official one. With any other key length the offsets would not match.
-- `scripts/verify_release_apk.py` compares all bytes before the signing block on both sides, plus the central directory. It then checks the published APK with `apksigner`:
-  exactly one signer, v3 verification passes, and the certificate digest is the value in the next section.
-- You cannot compare against the unsigned `aligned.apk` directly: apksigner rewrites the entry alignment when it signs, so the offsets of all later entries change.
-
-CI (`ci.yml`) runs only on pull requests and manual triggers: the protocol self-test, building both APKs on Windows, and the privacy scan.
-The build pins Temurin 25.0.4.1+1, build-tools 36.1.0 and android-36 (it checks the SHA-256 of `android.jar`).
+Regular `ci.yml` runs the protocol tests, Windows APK build, and privacy scan. Builds and reproducibility checks use Temurin 25.0.4.1+1,
+build-tools 36.1.0, hash-pinned android-36 r2, and `TZ=CET-1`.
 
 ## Signing certificate of the official APK
 
@@ -178,9 +160,8 @@ try {
 - **Never put keys into git**: `out/`, `*.p12` and `*.pass` are all in `.gitignore`.
 - The code uses only APIs of API 34 and below. It compiles against the android-36 `android.jar`, which is used only at compile time and does not go into the APK.
 
-To reproduce the historical APK byte for byte, v1.0.0 still depends on the local time zone at build time; the CI APK job uses `TZ=CET-1`. When the APK changes later,
-pin the ZIP entry times in the build to remove this dependency, and also set `versionName` to this package's `0.N.P` and
-`versionCode` to `N*100+P` as described under Versions (for example `versionName 0.45.0` and `versionCode 4500` for 0.45.0).
+Reproducing the historical APK still requires a fixed time zone; CI uses `TZ=CET-1`. Update `versionName` and `versionCode` together
+as described under Versions. The official signing build uses `-ImeOnly` to build the product APK without signing the test APK.
 
 To run only the protocol self-test (works on any system with JDK 17 or newer):
 

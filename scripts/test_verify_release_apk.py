@@ -57,6 +57,24 @@ class VerifyReleaseApkTest(unittest.TestCase):
     def test_different_signatures_have_same_unsigned_content(self):
         verify.compare_apks(self.signed_a.read_bytes(), self.signed_b.read_bytes())
 
+    def test_certificate_only_cli_still_requires_exact_certificate(self):
+        signer = subprocess.check_output(
+            [self.apksigner, "verify", "--print-certs", "--min-sdk-version", "30", str(self.signed_a)],
+            encoding="utf-8",
+        )
+        digest = next(line.rsplit(": ", 1)[-1] for line in signer.splitlines() if "certificate SHA-256 digest:" in line)
+        argv = [
+            sys.executable, "-B", "-I", "-X", "utf8", str(Path(verify.__file__)),
+            "--certificate-only", "--release-apk", str(self.signed_a), "--apksigner", self.apksigner,
+            "--certificate-sha256",
+        ]
+        for expected, passes in ((digest, True), ("0" * 64, False)):
+            with self.subTest(passes=passes):
+                result = subprocess.run(argv + [expected], capture_output=True, check=False)
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
+        result = subprocess.run(argv + [digest, "--built-apk", str(self.signed_a)], capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+
     def test_signature_block_tamper_is_rejected(self):
         layout = verify.parse_layout(self.signed_a.read_bytes())
         # Magic, leading size field, trailing size field.

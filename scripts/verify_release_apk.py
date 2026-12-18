@@ -108,14 +108,18 @@ def verify_certificate(apksigner: str, apk: Path, expected_sha256: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--built-apk", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--built-apk", type=Path)
+    mode.add_argument("--certificate-only", action="store_true")
     parser.add_argument("--release-apk", type=Path, required=True)
     parser.add_argument("--apksigner", required=True)
     parser.add_argument("--certificate-sha256", required=True)
     args = parser.parse_args()
-    compare_apks(args.built_apk.read_bytes(), args.release_apk.read_bytes())
+    if args.built_apk is not None:
+        compare_apks(args.built_apk.read_bytes(), args.release_apk.read_bytes())
+        print("签名以外的 APK 字节和中央目录一致 / APK bytes outside the signature match")
     digest = verify_certificate(args.apksigner, args.release_apk, args.certificate_sha256)
-    print(f"签名以外的 APK 字节和中央目录一致；证书 SHA-256 {digest}")
+    print(f"证书 SHA-256 / Certificate SHA-256: {digest}")
     return 0
 
 

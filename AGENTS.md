@@ -16,9 +16,10 @@
 
 ## 改哪里
 
-- `.github/`、`scripts/privacy.py`、`scripts/release-local.ps1`、`scripts/verify_release_apk.py`、`release/` 是高风险路径（见 `.github/CODEOWNERS`），动之前先开 issue 商量。
+- `.github/`、`scripts/privacy.py`、`scripts/release-local.ps1`、`scripts/verify_release_apk.py`、发版元数据或签名流程、`release/` 是高风险范围（见 `.github/CODEOWNERS`），动之前先通过 issue 定范围。
 - 协议改动要宿主和客体一起改，只能加新类型，不能改已有类型的格式：先开 issue 商量，并同步改 `docs/` 里的中英两份协议。
-- 正式 APK 的签名、摘要和发布流程不能改成联网下载或自动生成正式密钥。正式签名密钥只从维护者私有路径读取，不复制到仓库或测试目录，也不进 CI。
+- 正式签名来自组织 secret，只在发版 workflow 的构建 job 的签名步骤中读取；密钥库与口令临时文件用完删，不能进日志、git 或 artifact。禁止下载或自动生成正式密钥；`release-local.ps1 -SignOnly` 只在 CI 不可用时应急。
+- 宿主输入法独立编号，维护者从 `main` 手动触发 `release.yml`。有 `feat` 或 `remove` 升第二位；只有 `fix` 或 `change` 升第三位；第一位由维护者定。发版不预提交 `release/<版本>.*`。
 - 不把密钥放进 git：`out/`、`*.p12`、`*.pass` 都在 `.gitignore` 里。
 - workflow：第三方 action 钉到 40 位提交 SHA，不用 `pull_request_target`，不用自托管 runner。
 - 用户看得见的改动（APK 的行为变了），同一个 PR 里加一个 `changelog.d/<名字>.<feat|fix|change|remove>.md`，两行：先中文、再英文；只动开发、测试、CI、文档的不加。

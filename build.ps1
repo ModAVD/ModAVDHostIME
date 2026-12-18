@@ -25,7 +25,8 @@ param(
     [string]$AndroidJar,
     # 默认用 JAVA_HOME，没有再找 PATH 上的 javac
     [string]$JavaHome,
-    [switch]$SkipTest
+    [switch]$SkipTest,
+    [switch]$ImeOnly
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -161,7 +162,7 @@ function Build-Apk([string]$Name, [string]$ApkName) {
 
 $apks = @(
     Build-Apk 'ime' 'modavd-ime.apk'
-    Build-Apk 'testapp' 'modavd-ime-testapp.apk'
+    if (-not $ImeOnly) { Build-Apk 'testapp' 'modavd-ime-testapp.apk' }
 )
 
 # ---- 汇总 ----
