@@ -5,6 +5,8 @@ param(
     [string]$Tag,
     # -SignOnly 模式：按提交编、只签名、不建 Release / SignOnly mode: build the given commit, sign only, create no Release
     [string]$Commit,
+    [ValidatePattern('\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z')]
+    [string]$Version,
     [switch]$SignOnly,
     [string]$Out,
     [string]$FormalKeyStore,
@@ -44,7 +46,7 @@ if ($SignOnly) {
     $source_ref = $Commit
     $label = $Commit.Substring(0, 12)
 } else {
-    if ($Commit -or $Out) { throw '-Commit、-Out 只用于 -SignOnly / -Commit and -Out are only for -SignOnly' }
+    if ($Commit -or $Out -or $PSBoundParameters.ContainsKey('Version')) { throw '-Commit、-Out、-Version 只用于 -SignOnly / -Commit, -Out and -Version are only for -SignOnly' }
     if (-not $Tag) { throw '必须给 -Tag（或 -SignOnly -Commit） / -Tag is required (or -SignOnly -Commit)' }
     $source_ref = $Tag
     $label = $Tag
@@ -81,6 +83,12 @@ if ($UseExistingApk) {
     New-Item -ItemType Directory -Force $source | Out-Null
     Invoke-Checked 'git' @('-C', $repoRoot, 'archive', '--format=tar', '--output', $archive, $source_ref)
     Invoke-Checked 'tar' @('-xf', $archive, '-C', $source)
+    if ($SignOnly -and $Version) {
+        # Change only the isolated archive copy, with the same version helper as release CI.
+        $manifest = Join-Path $source 'ime\AndroidManifest.xml'
+        Invoke-Checked 'python' @('-B', '-I', '-X', 'utf8', (Join-Path $PSScriptRoot 'tag_release.py'),
+            'android-version', "v$Version", $manifest)
+    }
     $buildOut = Join-Path $source 'out'
     $buildArgs = @('-NoProfile', '-File', (Join-Path $source 'build.ps1'), '-OutDir', $buildOut)
     if ($BuildTools) { $buildArgs += @('-BuildTools', $BuildTools) }

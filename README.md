@@ -57,6 +57,8 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 
 不要在网页上建草稿 Release 来造标签。CI 只接受指向 `main` 历史的标签，发布时沿用该标签，自动生成上一个标签以来新增的公告和 `SHA256SUMS.txt`。
 
+`gh release create` 带附件时先建草稿再上传；若上传失败留下草稿，重跑前先删除草稿 Release，保留原 tag。
+
 CI 从 tag 写入 `versionName` 和 `versionCode` 后，用固定工具链构建。`release/` 下的文件只作历史保留。先通过 tag 检查，再使用 `release-signing` 环境的密钥；只有签名步骤拿到相应 secret，用后清理临时文件，检查证书，并只上传签过的 `modavd-ime.apk`。
 
 发版 workflow 发布后直接调用只读 `verify-release.yml`；由 GitHub Actions 的内置 token 发出 Release 不会另触发
@@ -71,7 +73,7 @@ gh workflow run verify-release.yml --repo ModAVD/ModAVDHostIME --ref main -f tag
 并核发布 APK 的 v3 验证、唯一签名者和正式证书。不能直接拿未签名的 `aligned.apk` 比：签名会改写条目对齐。
 
 `scripts/release-local.ps1` 只作为 CI 不可用时的应急本机签名工具，不走旧的草稿发布流程。维护者可以用
-`-SignOnly -Commit <提交> -Out <输出 APK>`，并指定 `-FormalKeyStore`、`-FormalKeyAlias` 和
+`-SignOnly -Commit <提交> -Version X.Y.Z -Out <输出 APK>`，并指定 `-FormalKeyStore`、`-FormalKeyAlias` 和
 `-FormalKeyPassFile`。缺正式密钥时会报错，不生成替代密钥；此模式不创建 tag 或 Release。
 
 常规 `ci.yml` 运行协议自测、Windows APK 构建和隐私扫描；构建和复现核对使用 Temurin 25.0.4.1+1、

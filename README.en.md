@@ -60,6 +60,8 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 
 Do not create a draft Release in the web UI to make the tag. CI accepts only tags on `main` history, uses the existing tag, and generates the notes added since the previous tag and `SHA256SUMS.txt`.
 
+`gh release create` first creates a draft while uploading assets. If an upload fails and leaves that draft behind, delete only the draft Release (keep the existing tag), then retry the workflow.
+
 Release CI sets `versionName` and `versionCode` from the tag before building with the fixed toolchain. The files in `release/` are historical. The `release-signing` environment exposes its official signing secrets only to the signing step after tag validation; CI cleans up temporary signing files, checks the certificate and uploads only the signed `modavd-ime.apk`.
 
 The release workflow calls the read-only `verify-release.yml` after publication. A Release created with the built-in Actions token does not
@@ -75,7 +77,7 @@ directory and verifies v3, the single signer, and the official certificate on th
 directly: signing changes entry alignment.
 
 `scripts/release-local.ps1` is emergency local signing only when CI is unavailable, not the old draft release process. The maintainer can
-use `-SignOnly -Commit <commit> -Out <output APK>` with `-FormalKeyStore`, `-FormalKeyAlias`, and `-FormalKeyPassFile`.
+use `-SignOnly -Commit <commit> -Version X.Y.Z -Out <output APK>` with `-FormalKeyStore`, `-FormalKeyAlias`, and `-FormalKeyPassFile`.
 It fails if the official key is missing rather than generating a replacement; this mode creates no tag or Release.
 
 Regular `ci.yml` runs the protocol tests, Windows APK build, and privacy scan. Builds and reproducibility checks use Temurin 25.0.4.1+1,
