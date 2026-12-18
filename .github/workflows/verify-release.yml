@@ -97,11 +97,13 @@ jobs:
           TZ: CET-1
         run: |
           $ErrorActionPreference = 'Stop'
-          $jar = & .\verifier\scripts\get-release-android-jar.ps1
           # Build the tag exactly as it was, even if it predates the -ImeOnly argument.
           $out = Join-Path $env:RUNNER_TEMP 'repro-build'
-          pwsh -NoProfile -File .\tagged-source\build.ps1 -OutDir $out -KeyStore (Join-Path $out 'dev.p12') -BuildTools (Join-Path $env:ANDROID_HOME 'build-tools\36.1.0') -AndroidJar $jar
-          if ($LASTEXITCODE -ne 0) { throw "APK 重编失败 / APK rebuild failed ($LASTEXITCODE)" }
+          & .\verifier\scripts\with-release-android-jar.ps1 {
+            param($jar)
+            pwsh -NoProfile -File .\tagged-source\build.ps1 -OutDir $out -KeyStore (Join-Path $out 'dev.p12') -BuildTools (Join-Path $env:ANDROID_HOME 'build-tools\36.1.0') -AndroidJar $jar
+            if ($LASTEXITCODE -ne 0) { throw "APK 重编失败 / APK rebuild failed ($LASTEXITCODE)" }
+          }
       - name: Sign the aligned APK with a one-time RSA-4096 key
         shell: pwsh
         run: |

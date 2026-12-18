@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Copyright 2026 Ji Mao Cai
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Run the actual workflow blocks with local ZIP fixtures and a build spy. No network or SDK required.
+# Run the shared SDK resolver and CI build block with local ZIP fixtures and a build spy. No network or SDK required.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $jarPin = 'd9eb9da824d9e247a352f570f01e1169e725b2954bca9e283a71786c59b59f9a'
@@ -11,7 +11,7 @@ function Read-BuildBlock([string]$Workflow) {
     $lines = [Collections.Generic.List[string]]::new()
     $collect = $false
     foreach ($line in Get-Content -LiteralPath (Join-Path $repo ".github/workflows/$Workflow")) {
-        if ($line.StartsWith('          $expectedJarHash =')) { $collect = $true }
+        if ($line.StartsWith('          & .\scripts\with-release-android-jar.ps1 {')) { $collect = $true }
         if (-not $collect) { continue }
         if ($line.Trim() -and -not $line.StartsWith('          ')) { break }
         $lines.Add($line.Substring([Math]::Min(10, $line.Length)))
@@ -20,11 +20,14 @@ function Read-BuildBlock([string]$Workflow) {
     return ($lines -join "`n").TrimEnd()
 }
 
-$ci = Read-BuildBlock 'ci.yml'
-$verify = Read-BuildBlock 'verify-release.yml'
-if ($ci -cne $verify) { throw 'The workflows must use identical SDK/build blocks' }
+$ci = (Read-BuildBlock 'ci.yml').Replace('& .\scripts\with-release-android-jar.ps1 {', '& $sdkResolver {')
+$resolverSource = Get-Content -Raw -LiteralPath (Join-Path $repo 'scripts/with-release-android-jar.ps1')
+foreach ($workflow in @('ci.yml', 'release.yml', 'verify-release.yml')) {
+    $source = Get-Content -Raw -LiteralPath (Join-Path $repo ".github/workflows/$workflow")
+    if (-not $source.Contains('scripts\with-release-android-jar.ps1 {')) { throw "$workflow does not use the shared SDK resolver" }
+}
 foreach ($pin in @($jarPin, $archivePin, 'platform-36_r02.zip', 'https://dl.google.com/android/repository/')) {
-    if (-not $ci.Contains($pin)) { throw "Missing workflow pin: $pin" }
+    if (-not $resolverSource.Contains($pin)) { throw "Missing SDK pin: $pin" }
 }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ("modavd-sdk-test-" + [guid]::NewGuid().ToString('N'))
@@ -60,8 +63,10 @@ try {
         }
         $fixture = $archives[$ArchiveKind]
         $fixtureArchiveHash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant()
-        # Substitute only fixture hashes; execute the workflow's control flow unchanged.
-        $block = [scriptblock]::Create($ci.Replace($jarPin, $fixtureJarHash).Replace($archivePin, $fixtureArchiveHash))
+        # Replace only the hash pins and the source of the resolver invocation.
+        # The real resolver runs with standard command spies, and the CI block checks the build result.
+        $sdkResolver = [scriptblock]::Create($resolverSource.Replace($jarPin, $fixtureJarHash).Replace($archivePin, $fixtureArchiveHash))
+        $block = [scriptblock]::Create($ci)
         $state = @{ downloads = 0; builds = 0; expansions = 0; jar = '' }
         function Invoke-WebRequest([string]$Uri, [string]$OutFile) {
             $state.downloads++
@@ -112,7 +117,7 @@ try {
     Invoke-Case 'build-failure' 'missing' 'good' 'APK 构建失败' -BuildFailure
     Invoke-Case 'download-failure' 'missing' 'good' 'simulated download failure' -DownloadFailure
     Invoke-Case 'extraction-failure' 'missing' 'good' 'simulated extraction failure' -ExtractionFailure
-    Write-Host 'PASS identical workflow blocks and all 9 scenarios'
+    Write-Host 'PASS shared SDK resolver and all 9 scenarios'
 } finally {
     $env:ANDROID_HOME = $oldAndroid
     $env:RUNNER_TEMP = $oldRunner

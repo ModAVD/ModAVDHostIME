@@ -59,8 +59,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (& java -version 2>&1 | Out-String)
           if ($version -notmatch '25\.0\.4\.1\+1') { throw '需要 Temurin 25.0.4.1+1 / Temurin 25.0.4.1+1 required' }
-          $jar = & .\scripts\get-release-android-jar.ps1
-          "RELEASE_ANDROID_JAR=$jar" >> $env:GITHUB_ENV
       - name: Build and sign HostIME
         shell: pwsh
         env:
@@ -89,8 +87,11 @@ jobs:
             if ((Get-Item -LiteralPath $ks).Length -eq 0) { throw '签名文件为空 / empty signing file' }
             $tools = Join-Path $env:ANDROID_HOME 'build-tools\36.1.0'
             $out = Join-Path $env:RUNNER_TEMP 'ime-build'
-            pwsh -NoProfile -File .\build.ps1 -ImeOnly -OutDir $out -BuildTools $tools -AndroidJar $env:RELEASE_ANDROID_JAR -KeyStore $ks -KeyAlias modavd -KeyPassFile $pass
-            if ($LASTEXITCODE -ne 0) { throw "APK 构建签名失败 / APK build or signing failed ($LASTEXITCODE)" }
+            & .\scripts\with-release-android-jar.ps1 {
+              param($jar)
+              pwsh -NoProfile -File .\build.ps1 -ImeOnly -OutDir $out -BuildTools $tools -AndroidJar $jar -KeyStore $ks -KeyAlias modavd -KeyPassFile $pass
+              if ($LASTEXITCODE -ne 0) { throw "APK 构建签名失败 / APK build or signing failed ($LASTEXITCODE)" }
+            }
           } finally {
             foreach ($path in @($pass, $ks)) {
               if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
