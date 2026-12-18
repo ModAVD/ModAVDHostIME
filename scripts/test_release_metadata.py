@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_metadata as release
+import tag_release
 
 
 class MetadataTest(unittest.TestCase):
@@ -48,37 +49,6 @@ class MetadataTest(unittest.TestCase):
         Path("changelog.d").mkdir(exist_ok=True)
         (Path("changelog.d") / filename).write_text(content, encoding="utf-8")
 
-    def test_exact_main_version_code_and_numeric_version(self) -> None:
-        self.git("tag", "v1.0.0")
-        self.git("tag", "v0.54.0")
-        self.git("tag", "ksu-src-999")
-        self.git("tag", "v99.0.0-rc")
-        head = self.git("rev-parse", "HEAD")
-        release.check_version("1.1.0", "refs/heads/main", head)
-        with self.assertRaisesRegex(ValueError, "dispatched main commit"):
-            release.check_version("1.1.0", "refs/heads/release/0.54", head)
-        with self.assertRaisesRegex(ValueError, "dispatched main commit"):
-            release.check_version("1.1.0", "refs/heads/main", "0" * 40)
-        with self.assertRaisesRegex(ValueError, "version must be"):
-            release.check_version("v1.1.0", "refs/heads/main", head)
-        with self.assertRaisesRegex(ValueError, "versionName"):
-            release.check_version("1.1.1", "refs/heads/main", head)
-        self.manifest("1.1.0", "100")
-        with self.assertRaisesRegex(ValueError, "versionCode"):
-            release.check_version("1.1.0", "refs/heads/main", head)
-        self.manifest("1.1.100", "10200")
-        with self.assertRaisesRegex(ValueError, "smaller than 100"):
-            release.check_version("1.1.100", "refs/heads/main", head)
-        self.manifest("1.100.0", "20000")
-        with self.assertRaisesRegex(ValueError, "smaller than 100"):
-            release.check_version("1.100.0", "refs/heads/main", head)
-        self.manifest("1.0.0", "10000")
-        with self.assertRaisesRegex(ValueError, "already exists"):
-            release.check_version("1.0.0", "refs/heads/main", head)
-        self.manifest("0.55.0", "5500")
-        with self.assertRaisesRegex(ValueError, "greatest"):
-            release.check_version("0.55.0", "refs/heads/main", head)
-
     def test_last_release_uses_history_not_historic_version_number(self) -> None:
         self.git("tag", "v1.0.0")
         self.fragment("already.feat.md", "已经发布\nAlready shipped\n")
@@ -92,7 +62,10 @@ class MetadataTest(unittest.TestCase):
         self.fragment("README.md", "Guide only\n")
         self.commit("current release")
         self.git("tag", "unrelated-newest")
-        previous = release.last_release_tag()
+        head = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", head)
+        self.git("tag", "v1.1.0")
+        _, previous = tag_release.validate("v1.1.0", "refs/tags/v1.1.0", head)
         self.assertEqual(previous, "v0.54.0")
         self.assertEqual(
             release.release_notes(previous),
@@ -103,7 +76,6 @@ class MetadataTest(unittest.TestCase):
         )
 
     def test_no_notes_and_first_release(self) -> None:
-        self.assertIsNone(release.last_release_tag())
         self.assertEqual(release.release_notes(None), "无用户可见改动 / No user-visible changes\n")
         self.fragment("first.feat.md", "新特性\nFirst feature\n")
         self.commit("first change")

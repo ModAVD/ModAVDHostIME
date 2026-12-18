@@ -27,7 +27,7 @@
 
 宿主输入法在本仓库独立编号和发布，ModAVD 整包按钉住的组件版本取发布附件，用户仍随整包安装。
 
-- 起始版本为 `1.1.0`，tag 为 `v1.1.0`。`ime/AndroidManifest.xml` 中的 `versionName` 是版本号，
+- 起始版本为 `1.1.0`，tag 为 `v1.1.0`。清单只保留开发版本；CI 按 tag 写 `versionName`，
   `versionCode = 主 × 10000 + 次 × 100 + 修订`（次、修订都小于 100；1.1.0 是 10100）。管理器按 `versionCode` 判断要不要升级。
 - 有 `feat` 或 `remove` 时升第二位并把修订清零；只有 `fix` 或 `change` 时升第三位；第一位只在维护者决定时改。
 - 历史 [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) 保留不动：`versionName 1.0`、`versionCode 1`，
@@ -47,16 +47,17 @@ ModAVD 发布包照旧带着 `components\modavd-ime.apk`，发版时在整包清
 
 ## 发版和核对
 
-版本文件更新合进 `main` 后，由维护者在组织仓库手动触发发版（不靠推 tag）：
+有写权限的人在组织仓库 `main` 的已合入提交上推新的 `vX.Y.Z` 标签就发版，不需要单独的改号 PR。发版前确认用户可见改动都带有 `changelog.d/` 中英说明。有新增（`feat`）或移除（`remove`）升第二位；只有修复（`fix`）或变更（`change`）升第三位；第一位只在维护者决定时升。
+
+下面用 `vX.Y.Z` 表示新版本；替换后，从要发布的 `main` 提交运行（`origin` 指向组织仓库）：
 
 ```sh
-gh workflow run release.yml --repo ModAVD/ModAVDHostIME --ref main -f version=1.1.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-发版 workflow 检查版本文件和 tag，再以固定工具链构建。正式密钥和口令是 `release-signing` environment（只允许 main 用）的 secret（`MODAVD_SIGNING_P12_B64`、
-`MODAVD_SIGNING_P12_PASS`），只给构建 job 的签名步骤；临时密钥库、口令文件用完删除。核对正式证书后只上传
-`modavd-ime.apk`。发布 job 生成说明和 `SHA256SUMS.txt` 后发正式 GitHub Release，不先提交 `release/<版本>.*`；
-`release/` 里的历史文件保留，不用来给新版本做前置检查。
+不要在网页上建草稿 Release 来造标签。CI 只接受指向 `main` 历史的标签，发布时沿用该标签，自动生成上一个标签以来新增的公告和 `SHA256SUMS.txt`。
+
+CI 从 tag 写入 `versionName` 和 `versionCode` 后，用固定工具链构建。`release/` 下的文件只作历史保留。先通过 tag 检查，再使用 `release-signing` 环境的密钥；只有签名步骤拿到相应 secret，用后清理临时文件，检查证书，并只上传签过的 `modavd-ime.apk`。
 
 发版 workflow 发布后直接调用只读 `verify-release.yml`；由 GitHub Actions 的内置 token 发出 Release 不会另触发
 `release: published`。独立发布事件仍可触发核对，也可以手动选已发布的 tag 重跑：
@@ -155,7 +156,7 @@ try {
 - **密钥绝不进 git**：`out/`、`*.p12`、`*.pass` 都在 `.gitignore` 里。
 - 代码只用 API 34 及以下的接口；编译用 android-36 的 `android.jar`，它只在编译时用，不进 APK。
 
-为复现历史 APK，构建仍要固定时区，CI 使用 `TZ=CET-1`。按「版本」一节同时更新 `versionName` 和 `versionCode`。
+为复现历史 APK，构建仍要固定时区，CI 使用 `TZ=CET-1`。重编由 tag 发出的新版时，先用 `scripts/tag_release.py android-version` 写入对应 tag 版本。
 正式签名构建用 `-ImeOnly` 只编输入法 APK，不签测试 APK。
 
 只跑协议自测（任何系统都行，只要 JDK 17 以上）：
