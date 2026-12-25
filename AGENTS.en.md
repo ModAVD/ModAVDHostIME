@@ -11,7 +11,7 @@ AI tools working in this repository (Codex, Claude Code and others) read this fi
 - `ime/` is the product IME (`src/` is the source, `test/ProtocolTest.java` is the protocol self-test that runs on the host JVM). `testapp/` is the test APK and is not shipped with the product.
 - `docs/` holds the channel protocol: `protocol-v1.md` (Chinese) and `protocol-v1.en.md` (English).
 - `build.ps1` builds the APKs (Windows, PowerShell 7.2 or newer, JDK 17 or newer, and `build-tools;36.1.0` and `platforms;android-36` from the Android SDK). There is no Gradle.
-- `scripts/` has the CI check (`privacy.py`), the release script `release-local.ps1` and the verification script `verify_release_apk.py`. `release/` has the release notes of each version.
+- `scripts/` has the CI check (`privacy.py`), the release script `release-local.ps1` and the verification script `verify_release_apk.py`. `release/` keeps the notes and checksums of old versions; those of new versions are in the GitHub Releases.
 - `changelog.d/` holds the release note lines; see `changelog.d/README.md`.
 
 ## What to change

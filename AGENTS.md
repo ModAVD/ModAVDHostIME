@@ -11,7 +11,7 @@
 - `ime/` 是正式输入法（`src/` 是源码，`test/ProtocolTest.java` 是宿主 JVM 上的协议自测），`testapp/` 是测试 APK，不随产品发。
 - `docs/` 是通道协议说明：`protocol-v1.md`（中文）和 `protocol-v1.en.md`（英文）。
 - `build.ps1` 负责构建（Windows、PowerShell 7.2 以上、JDK 17 以上、Android SDK 的 `build-tools;36.1.0` 和 `platforms;android-36`），不用 Gradle。
-- `scripts/` 是 CI 检查（`privacy.py`）、发布脚本 `release-local.ps1` 和校验脚本 `verify_release_apk.py`；`release/` 是各版本的发布说明。
+- `scripts/` 是 CI 检查（`privacy.py`）、发布脚本 `release-local.ps1` 和校验脚本 `verify_release_apk.py`；`release/` 是旧版本留下的发布说明和校验和，新版本的在 GitHub Release 里。
 - `changelog.d/` 放更新说明，写法见 `changelog.d/README.md`。
 
 ## 改哪里

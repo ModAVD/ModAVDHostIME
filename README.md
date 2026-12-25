@@ -4,45 +4,45 @@
 
 <!-- README.md 和 README.en.md 逐节对应：改了其中一份，请在同一个 PR 里把另一份也改了。 -->
 
-装在 [ModAVD](https://github.com/ModAVD/ModAVD) 模拟器客体里的无界面输入法，配合模拟器的 goldfish pipe 服务 `modavd_ime`：
-把客体的输入焦点和光标位置告诉模拟器，模拟器窗口在「文字模式」下把 Windows 输入法打出的文字（中文、AltGr 组合键、死键都行）
-和编辑键发回来，由它经 `InputConnection` 交给当前编辑框。`adb emu ime commit <文本>` 也走这条路，供自动化打任意语言。
+装在 [ModAVD](https://github.com/ModAVD/ModAVD) 安卓实例里的无界面输入法。它把安卓里的输入焦点和光标位置告诉 ModAVD，
+ModAVD 窗口在「文字模式」下把 Windows 输入法打出的文字（中文、AltGr 组合键、死键都行）和编辑键发回来，
+由它经 `InputConnection` 交给当前编辑框。实例没有打开窗口时，管理器的「手机访问」也用它输入文字。
 
 - 不显示任何输入界面；**不覆写** `onKeyDown` / `onKeyUp` / `onKeyMultiple` / `onKeyLongPress`，物理按键和
   `adb shell input` 注入照旧直达应用（游戏和自动化都靠这个）。
-- 旧模拟器没有这个服务时不崩、不忙等：连不上就按 1 s、2 s、4 s…封顶 30 s 退避重连。
+- 宿主没有连上时不崩、不忙等。
 - 不申请任何权限，不存任何数据。minSdk 30、targetSdk 34。许可 AGPL-3.0-or-later。
 
-新引擎的客体侧还支持抽象本地套接字 `modavd_ime`，与经典管道共用 [v1 协议](docs/protocol-v1.md#连接)。
-宿主接入和上机验证待完成。用实例专用 adb 做好转发后，可用 `python scripts/ime_socket_probe.py <端口>` 读取文字模式状态，参数示例见脚本开头。
+ModAVD 实例（Android 17）用客体里的抽象本地套接字 `modavd_ime`，窗口程序 fishtank 或管理器经实例专用的 adb 连接它。
+安卓 14 老实例用 goldfish 管道 `modavd_ime`。两种通道共用 [v1 协议](docs/protocol-v1.md#连接)。
+
+要看文字模式的状态，先关掉模拟器窗口（它占着连接），用实例专用的 adb 做好转发，再运行 `python scripts/ime_socket_probe.py <端口>`，参数示例见脚本开头。
 
 使用说明和参与开发的说明在 ModAVD 文档站：[宿主输入法](https://modavd.github.io/guide/changes#ime)、[开发：宿主输入法](https://modavd.github.io/develop/ime)。
 
 ## 要求
 
-- **ModAVD 0.35.0 或更新**：这一版起模拟器才有 `modavd_ime` 通道。更旧的模拟器上装了也不起作用（只在后台退避重连）。
-- 客体 Android 11（API 30）以上；ModAVD 现用的是 Android 14 镜像。
+- 一台 ModAVD 实例。通道随 ModAVD 的整包提供。
+- 客体 Android 11（API 30）以上；ModAVD 现在的实例是 Android 17。
 
 ## 版本
 
 宿主输入法在本仓库独立编号和发布，ModAVD 整包按钉住的组件版本取发布附件，用户仍随整包安装。
 
-- 起始版本为 `1.1.0`，tag 为 `v1.1.0`。清单只保留开发版本；CI 按 tag 写 `versionName`，
+- 标签是 `vX.Y.Z`。清单只保留开发版本；CI 按标签写 `versionName`，
   `versionCode = 主 × 10000 + 次 × 100 + 修订`（次、修订都小于 100；1.1.0 是 10100）。管理器按 `versionCode` 判断要不要升级。
 - 有 `feat` 或 `remove` 时升第二位并把修订清零；只有 `fix` 或 `change` 时升第三位；第一位只在维护者决定时改。
-- 历史 [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) 保留不动：`versionName 1.0`、`versionCode 1`，
-  和 ModAVD 0.36.0 包里的 `components\modavd-ime.apk` 逐字节相同。0.54.0 的 `versionCode` 是 5400，升级到 10100 不降级。
 
 ## 随 ModAVD 分发
 
-ModAVD 发布包照旧带着 `components\modavd-ime.apk`，发版时在整包清单里记录 APK 的 SHA-256。ModAVD 0.36.0 起，ModAVD 管理器每次开机自动处理：
+ModAVD 发布包带着 `components\modavd-ime.apk`，发版时在整包清单里记录 APK 的 SHA-256。ModAVD 管理器每次开机自动处理：
 
 - 没装、已装的版本号（`versionCode`）比包里的旧，或版本号相同但内容和包里的不同（`base.apk` 的 SHA-256 不同）时装，不降级；
   读不出客体里 APK 的哈希时，版本号相同就当作已是最新；
 - 新装后启用，并在同一份客体数据上只决定一次是否设成默认输入法：当时默认的还是镜像自带的键盘（或没设）才设成它，
   之后你切到别的输入法就不再改回来。
 
-用 ModAVD 的发布包就不需要手动装。包里的 APK 用维护者的密钥签名，证书见下一节。
+用 ModAVD 的发布包就不需要手动装。包里的 APK 用维护者的密钥签名，证书见[下文](#官方-apk-的签名证书)。
 要一直用自己编的版本，把 `ime/AndroidManifest.xml` 的 `versionCode` 设得比发布包里的高；不高于它（包括相同）的话，管理器开机时会换回官方版本。
 
 ## 发版和核对
@@ -65,14 +65,14 @@ CI 从 tag 写入 `versionName` 和 `versionCode` 后，用固定工具链构建
 `release: published`。独立发布事件仍可触发核对，也可以手动选已发布的 tag 重跑：
 
 ```sh
-gh workflow run verify-release.yml --repo ModAVD/ModAVDHostIME --ref main -f tag=v1.1.0
+gh workflow run verify-release.yml --repo ModAVD/ModAVDHostIME --ref main -f tag=vX.Y.Z
 ```
 
 核对时比较两份 APK 签名块之外的字节。把 tag 源码编出的 `aligned.apk` 用一次性 RSA-4096 密钥签名
 （v1、v4 关，v2、v3 开；签名块 8192 字节），再用 `scripts/verify_release_apk.py` 比较 APK 条目与中央目录，
 并核发布 APK 的 v3 验证、唯一签名者和正式证书。不能直接拿未签名的 `aligned.apk` 比：签名会改写条目对齐。
 
-`scripts/release-local.ps1` 只作为 CI 不可用时的应急本机签名工具，不走旧的草稿发布流程。维护者可以用
+`scripts/release-local.ps1` 是 CI 不可用时的应急本机签名工具。维护者可以用
 `-SignOnly -Commit <提交> -Version X.Y.Z -Out <输出 APK>`，并指定 `-FormalKeyStore`、`-FormalKeyAlias` 和
 `-FormalKeyPassFile`。缺正式密钥时会报错，不生成替代密钥；此模式不创建 tag 或 Release。
 
@@ -98,7 +98,7 @@ build-tools 36.1.0、哈希钉住的 android-36 r2 和 `TZ=CET-1`。
 | `docs/protocol-v1.md`（中文）、`docs/protocol-v1.en.md`（英文） | 通道协议 v1 |
 | `build.ps1` | 构建脚本（Windows，pwsh 7.2 以上） |
 | `scripts/` | CI 的隐私扫描，发版和核对脚本 |
-| `release/` | 各版本的发布说明和 `SHA256SUMS.txt` |
+| `release/` | 历史版本的发布说明和 `SHA256SUMS.txt`；新版本的在 [Releases](https://github.com/ModAVD/ModAVDHostIME/releases) 里 |
 
 ## 构建
 
@@ -107,7 +107,7 @@ build-tools 36.1.0、哈希钉住的 android-36 r2 和 `TZ=CET-1`。
 - Windows 和 PowerShell 7.2 以上（`pwsh`）；
 - JDK 17 以上（维护者用 Temurin 25，`javac --release 17`）：设 `JAVA_HOME`、把 `javac` 放进 `PATH`，或用 `-JavaHome` 指定；
 - Android SDK 的 `build-tools;36.1.0`（aapt2、aapt、d8、zipalign、apksigner）和 `platforms;android-36`（`android.jar`），
-  可以用 SDK 自带的 `sdkmanager "build-tools;36.1.0" "platforms;android-36"` 装；复现 v1.0.0 需要 platform r2，SDK Manager 可能安装更新的 revision。
+  可以用 SDK 自带的 `sdkmanager "build-tools;36.1.0" "platforms;android-36"` 装；要编出和发布版逐字节相同的内容，需要 platform r2，SDK Manager 可能安装更新的 revision。
   设环境变量 `ANDROID_HOME`（或 `ANDROID_SDK_ROOT`）
   指向 SDK 根目录，或用 `-BuildTools`、`-AndroidJar` 直接指定。
 
@@ -158,7 +158,7 @@ try {
 - **密钥绝不进 git**：`out/`、`*.p12`、`*.pass` 都在 `.gitignore` 里。
 - 代码只用 API 34 及以下的接口；编译用 android-36 的 `android.jar`，它只在编译时用，不进 APK。
 
-为复现历史 APK，构建仍要固定时区，CI 使用 `TZ=CET-1`。重编由 tag 发出的新版时，先用 `scripts/tag_release.py android-version` 写入对应 tag 版本。
+复现发布的 APK 时，和 CI 一样把时区固定为 `TZ=CET-1`，并先用 `scripts/tag_release.py android-version <标签> ime/AndroidManifest.xml` 写入对应标签的版本。
 正式签名构建用 `-ImeOnly` 只编输入法 APK，不签测试 APK。
 
 只跑协议自测（任何系统都行，只要 JDK 17 以上）：
@@ -194,11 +194,15 @@ adb -s emulator-<端口> shell setprop log.tag.ModAVDIme DEBUG
 
 ## 协议
 
-规格见 [docs/protocol-v1.md](docs/protocol-v1.md)。宿主侧实现在 [ModAVD/ModAVD](https://github.com/ModAVD/ModAVD) 的模拟器补丁里：
-`patches/qemu/mas<N>/`（N ≥ 35）中文件名带 `modavd_ime`、`console-command-ime`、`host-input-method` 的三个补丁
-（0.35.0 是 `patches/qemu/mas35/` 的 0058–0060）。要点：
+规格见 [docs/protocol-v1.md](docs/protocol-v1.md)。宿主侧有两份实现：
 
-- 客体打开 `/dev/goldfish_pipe_dprctd`，写 ASCII `pipe:modavd_ime` 加 1 个 `\0`，之后同一个 fd 双向收发帧。
+- 窗口程序 fishtank：ModAVD 仓库 [`patches/window/qemu/`](https://github.com/ModAVD/ModAVD/tree/main/patches/window/qemu) 里最新版本的文件夹，文件名带 `host-input-method`、`fishtank-adb`、`modavd_ime` 和 `ime-owners` 的补丁。
+- 管理器：ModAVDManager 的 [`internal/emu/guestime/`](https://github.com/ModAVD/ModAVDManager/tree/main/internal/emu/guestime)。
+
+要点：
+
+- 现在的实例：输入法监听抽象套接字 `modavd_ime`，只接受 UID 是 shell（2000）或 root（0）的连接，连上后双向收发帧。
+- 老实例：客体打开 `/dev/goldfish_pipe_dprctd`，写 ASCII `pipe:modavd_ime` 加 1 个 `\0`，之后在同一个 fd 上收发同样的帧。
 - 帧 = 4 字节小端无符号负载长度 N（1 ≤ N ≤ 65536）+ N 字节负载；负载第 1 字节是类型字母；整数小端；
   文本 UTF-8、不带 `\0`、占满负载剩余部分。长度越界、类型未知、字段不足：断开重连。
 - 客体 → 宿主：`V` 握手（u32 版本 1，连上后第一帧）、`F` 焦点（u8 active、u32 inputType、u32 imeOptions）、
