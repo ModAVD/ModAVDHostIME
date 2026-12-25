@@ -4,48 +4,47 @@
 
 <!-- README.md and README.en.md match section by section: if you change one, change the other in the same PR. -->
 
-A headless input method that you install in the guest of the [ModAVD](https://github.com/ModAVD/ModAVD) emulator. It works with the emulator's goldfish pipe service `modavd_ime`:
-it tells the emulator where the guest's input focus and cursor are. When the emulator window is in "text mode", the emulator sends back the text typed with a Windows IME (Chinese, AltGr combinations and dead keys all work)
-and the editing keys, and the IME hands them to the current edit field through `InputConnection`. `adb emu ime commit <text>` takes the same path, so automation can type any language.
+A headless input method for the Android guest of [ModAVD](https://github.com/ModAVD/ModAVD) instances. It tells ModAVD where the input focus and the cursor are in Android.
+When the ModAVD window is in "text mode", the window sends back the text typed with a Windows IME (Chinese, AltGr combinations and dead keys all work) and the editing keys,
+and the IME hands them to the current edit field through `InputConnection`. On instances without a window, the manager's Phone access types text through it as well.
 
 - It shows no input UI. It does **not override** `onKeyDown` / `onKeyUp` / `onKeyMultiple` / `onKeyLongPress`, so physical keys and
   `adb shell input` injection still go straight to the app as before (games and automation depend on this).
-- On an old emulator without this service it neither crashes nor busy-waits: when it cannot connect, it reconnects with backoff at 1 s, 2 s, 4 s... capped at 30 s.
+- Without a connection to the host it neither crashes nor busy-waits.
 - It requests no permissions and stores no data. minSdk 30, targetSdk 34. License: AGPL-3.0-or-later.
 
-The guest IME also supports the abstract local socket `modavd_ime` for the new engine. It shares the [v1 protocol](docs/protocol-v1.en.md#connection) with the classic pipe.
-Host integration and device testing are pending. After forwarding through the instance’s dedicated adb server, run `python scripts/ime_socket_probe.py <port>` to read text mode. See the script header for examples.
+ModAVD instances (Android 17) use the abstract local socket `modavd_ime` in the guest. The window program fishtank or the manager connects to it through the instance's dedicated adb server.
+Old Android 14 instances use the goldfish pipe `modavd_ime`. Both channels share the [v1 protocol](docs/protocol-v1.en.md#connection).
+
+To read the state of text mode, close the emulator window first (it holds the connection), set up a forward on the instance's dedicated adb server and run `python scripts/ime_socket_probe.py <port>`. See the script header for examples.
 
 Usage and development notes are on the ModAVD documentation site: [The host IME](https://modavd.github.io/en/guide/changes#ime), [Develop: the host IME](https://modavd.github.io/en/develop/ime).
 
 ## Requirements
 
-- **ModAVD 0.35.0 or newer**: the emulator has the `modavd_ime` channel only from this version. On an older emulator, installing it has no effect (it only keeps reconnecting with backoff in the background).
-- Guest Android 11 (API 30) or newer. ModAVD currently uses an Android 14 image.
+- A ModAVD instance. The channel is part of the ModAVD package.
+- Guest Android 11 (API 30) or newer. Current ModAVD instances run Android 17.
 
 ## Versions
 
 The host IME is versioned and released in this repository. ModAVD takes the asset from a pinned component release; users still get it with the package.
 
-- The starting version is `1.1.0`, tagged `v1.1.0`. The committed manifest holds a development version, not a release input. CI sets `versionName` from the tag and
+- Tags are `vX.Y.Z`. The committed manifest only holds a development version. CI sets `versionName` from the tag and
   `versionCode = major × 10000 + minor × 100 + patch` (minor and patch are both below 100; 1.1.0 is 10100).
   The manager uses `versionCode` to decide whether to upgrade.
 - A `feat` or `remove` bumps minor and resets patch; a release with only `fix` or `change` bumps patch.
   Change major only when the maintainer decides to.
-- The historical [v1.0.0](https://github.com/ModAVD/ModAVDHostIME/releases/tag/v1.0.0) stays as it is: `versionName 1.0`
-  and `versionCode 1`, byte-for-byte identical to `components\modavd-ime.apk` in ModAVD 0.36.0. Moving from 0.54.0
-  (version code 5400) to 10100 is an upgrade.
 
 ## Distribution with ModAVD
 
-The ModAVD release package still carries `components\modavd-ime.apk`, and the package manifest records the APK's SHA-256. From ModAVD 0.36.0, the ModAVD manager handles it automatically on every boot:
+The ModAVD release package carries `components\modavd-ime.apk`, and the package manifest records the APK's SHA-256. The ModAVD manager handles it automatically on every boot:
 
 - It installs the IME when it is not installed, when the installed version number (`versionCode`) is older than the one in the package, or when the version numbers are equal but the content differs from the package (the SHA-256 of `base.apk` differs). It never downgrades.
   When it cannot read the hash of the APK in the guest, equal version numbers count as already up to date.
 - After a fresh install it enables the IME, and it decides only once per guest data whether to make it the default IME: it makes it the default only if the current default is still the keyboard that comes with the image (or none is set).
   After that, if you switch to another IME, it does not change it back.
 
-If you use the ModAVD release package, you do not need to install it by hand. The APK in the package is signed with the maintainer's key; the certificate is in the next section.
+If you use the ModAVD release package, you do not need to install it by hand. The APK in the package is signed with the maintainer's key; the certificate is [below](#signing-certificate-of-the-official-apk).
 To keep using a build of your own, set `versionCode` in `ime/AndroidManifest.xml` higher than the one in the release package. If it is not higher (including equal), the manager swaps the official version back in at boot.
 
 ## Releasing and verifying
@@ -68,7 +67,7 @@ The release workflow calls the read-only `verify-release.yml` after publication.
 trigger a separate `release: published` run. Verification still handles independent published events and may be rerun manually for a published tag:
 
 ```sh
-gh workflow run verify-release.yml --repo ModAVD/ModAVDHostIME --ref main -f tag=v1.1.0
+gh workflow run verify-release.yml --repo ModAVD/ModAVDHostIME --ref main -f tag=vX.Y.Z
 ```
 
 Verification compares the bytes outside the APK signing block. Sign the tag build's `aligned.apk` with a one-time RSA-4096 key
@@ -76,7 +75,7 @@ Verification compares the bytes outside the APK signing block. Sign the tag buil
 directory and verifies v3, the single signer, and the official certificate on the published APK. Do not compare the unsigned `aligned.apk`
 directly: signing changes entry alignment.
 
-`scripts/release-local.ps1` is emergency local signing only when CI is unavailable, not the old draft release process. The maintainer can
+`scripts/release-local.ps1` is the emergency tool for local signing when CI is unavailable. The maintainer can
 use `-SignOnly -Commit <commit> -Version X.Y.Z -Out <output APK>` with `-FormalKeyStore`, `-FormalKeyAlias`, and `-FormalKeyPassFile`.
 It fails if the official key is missing rather than generating a replacement; this mode creates no tag or Release.
 
@@ -102,7 +101,7 @@ build-tools 36.1.0, hash-pinned android-36 r2, and `TZ=CET-1`.
 | `docs/protocol-v1.en.md` (English), `docs/protocol-v1.md` (Chinese) | Channel protocol v1 |
 | `build.ps1` | The build script (Windows, pwsh 7.2 or newer) |
 | `scripts/` | The CI privacy scan, and the release and verification scripts |
-| `release/` | The release notes and `SHA256SUMS.txt` of each version |
+| `release/` | Release notes and `SHA256SUMS.txt` of historical versions; those of new versions are on the [Releases](https://github.com/ModAVD/ModAVDHostIME/releases) page |
 
 ## Building
 
@@ -111,7 +110,7 @@ You need:
 - Windows and PowerShell 7.2 or newer (`pwsh`);
 - JDK 17 or newer (the maintainer uses Temurin 25, with `javac --release 17`): set `JAVA_HOME`, put `javac` on `PATH`, or specify it with `-JavaHome`;
 - `build-tools;36.1.0` (aapt2, aapt, d8, zipalign, apksigner) and `platforms;android-36` (`android.jar`) from the Android SDK.
-  You can install them with the SDK's own `sdkmanager "build-tools;36.1.0" "platforms;android-36"`. Reproducing v1.0.0 requires platform r2; SDK Manager may install a newer revision.
+  You can install them with the SDK's own `sdkmanager "build-tools;36.1.0" "platforms;android-36"`. Reproducing the content of a released APK byte for byte requires platform r2; SDK Manager may install a newer revision.
   Set the environment variable `ANDROID_HOME` (or `ANDROID_SDK_ROOT`)
   to the SDK root, or specify them directly with `-BuildTools` and `-AndroidJar`.
 
@@ -162,8 +161,8 @@ try {
 - **Never put keys into git**: `out/`, `*.p12` and `*.pass` are all in `.gitignore`.
 - The code uses only APIs of API 34 and below. It compiles against the android-36 `android.jar`, which is used only at compile time and does not go into the APK.
 
-Reproducing the historical APK still requires a fixed time zone; CI uses `TZ=CET-1`. Apply the tag version before rebuilding a tag-driven release; update `versionName` and `versionCode` together only for local experiments
-as described under Versions. The official signing build uses `-ImeOnly` to build the product APK without signing the test APK.
+To reproduce a released APK, fix the time zone to `TZ=CET-1` as CI does, and first write the version of its tag with `scripts/tag_release.py android-version <tag> ime/AndroidManifest.xml`.
+The official signing build uses `-ImeOnly` to build the product APK without signing the test APK.
 
 To run only the protocol self-test (works on any system with JDK 17 or newer):
 
@@ -198,11 +197,15 @@ adb -s emulator-<port> shell setprop log.tag.ModAVDIme DEBUG
 
 ## Protocol
 
-The spec is in [docs/protocol-v1.en.md](docs/protocol-v1.en.md). The host side is implemented in the emulator patches of [ModAVD/ModAVD](https://github.com/ModAVD/ModAVD):
-three patches under `patches/qemu/mas<N>/` (N ≥ 35) whose file names contain `modavd_ime`, `console-command-ime` and `host-input-method`
-(in 0.35.0 these are 0058–0060 in `patches/qemu/mas35/`). The key points:
+The spec is in [docs/protocol-v1.en.md](docs/protocol-v1.en.md). The host side has two implementations:
 
-- The guest opens `/dev/goldfish_pipe_dprctd` and writes the ASCII string `pipe:modavd_ime` followed by one `\0`. After that, frames flow both ways on the same fd.
+- The window program fishtank: in the ModAVD repository, the folder of the newest version under [`patches/window/qemu/`](https://github.com/ModAVD/ModAVD/tree/main/patches/window/qemu), in the patches whose file names contain `host-input-method`, `fishtank-adb`, `modavd_ime` and `ime-owners`.
+- The manager: [`internal/emu/guestime/`](https://github.com/ModAVD/ModAVDManager/tree/main/internal/emu/guestime) in ModAVDManager.
+
+The key points:
+
+- Current instances: the IME listens on the abstract socket `modavd_ime` and accepts only connections with UID shell (2000) or root (0). After that, frames flow both ways.
+- Old instances: the guest opens `/dev/goldfish_pipe_dprctd` and writes the ASCII string `pipe:modavd_ime` followed by one `\0`. After that, the same frames flow on the same fd.
 - A frame is a 4-byte little-endian unsigned payload length N (1 ≤ N ≤ 65536) followed by N bytes of payload. The first byte of the payload is the type letter; integers are little-endian;
   text is UTF-8, has no `\0`, and fills the rest of the payload. Length out of range, unknown type, or missing fields: disconnect and reconnect.
 - Guest → host: `V` handshake (u32 version 1, the first frame after connecting), `F` focus (u8 active, u32 inputType, u32 imeOptions),

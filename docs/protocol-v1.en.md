@@ -2,7 +2,7 @@
 
 [简体中文](protocol-v1.md) | **English**
 
-The channel between the ModAVD emulator (from 0.35.0) and the input method `org.modavd.ime` in the guest. Both sides must agree byte for byte.
+The channel between the ModAVD emulator and the input method `org.modavd.ime` in the guest. Both sides must agree byte for byte.
 In this repository, `ime/src/org/modavd/ime/HostProtocol.java` is the guest-side encoder and decoder, and `ime/test/ProtocolTest.java` has the expected bytes written by hand from this document.
 
 ## What each side does
@@ -11,7 +11,7 @@ In this repository, `ime/src/org/modavd/ime/HostProtocol.java` is the guest-side
   hands the text and editing keys sent by the host to the current edit field through `InputConnection`.
 - **Host** (the emulator): when the guest reports that the focus is on a text field, the emulator window enters "text mode" so the host system's IME works in the window.
   The typed text, the composing text and the editing keys are sent to the guest through this channel. Outside text mode, the keyboard, mouse and shortcuts work exactly as before.
-  The `ime` command of the emulator console also uses this channel, for automation (see the end of this document).
+  On instances without a window, the manager's Phone access types text through this channel.
 
 ## Connection
 
@@ -26,15 +26,15 @@ Both transports use the v1 frames below. The guest sends `V` first. The first fr
 - As before, the guest sends the current `F` and any available `R` after writing `V`, without waiting for the reply.
 - The classic host closes the old pipe when a new one connects.
 - The channel is not part of snapshots: loading a snapshot drops it, and the guest reconnects as usual.
-- On an emulator without this service (before 0.35.0), opening the device or writing the service name fails, and the guest reconnects with backoff. See "Guest-side conventions" below.
+- On an emulator without this service, opening the device or writing the service name fails, and the guest reconnects with backoff. See "Guest-side conventions" below.
 
-### Local socket for the new engine (guest side)
+### Local socket for the new engine
 
 - When the IME service starts, it listens in the Linux abstract namespace with `LocalServerSocket("modavd_ime")`. It opens no guest TCP port.
-  The host can connect through `forward tcp:<port> localabstract:modavd_ime` on the instance’s dedicated adb server. The socket stream begins with the length header of `V`. Omit the pipe service name.
+  The host (the window program fishtank or the manager) connects to `localabstract:modavd_ime` through the instance's dedicated adb server. For debugging by hand, use `adb forward tcp:<port> localabstract:modavd_ime`. The socket stream begins with the length header of `V`. Omit the pipe service name.
 - After each accept, the guest checks the kernel UID with `LocalSocket.getPeerCredentials()`. It allows only shell (2000) and root (0).
   On any other UID or missing credentials it closes immediately without reading, writing or logging content. The host has five seconds to reply with `V`. The guest then sends `F` and any available `R`.
-- The UID identifies only the peer in the guest. The socket name cannot authenticate the IME to the host. The host still needs to verify the server. The actual adbd UID and SELinux policy on the target image await device testing.
+- Another app could take this socket name first, so the host verifies the other end. After the guest's `V`, the host checks as root that every `@modavd_ime` socket in the guest belongs to the process of `org.modavd.ime`. Only then does it reply with `V` and send input; otherwise it disconnects.
 
 ### Selection and reconnection
 
@@ -123,7 +123,7 @@ The input method in this repository follows these rules. If you write another gu
 
 ## Host-side behavior (reference)
 
-The ModAVD emulator's implementation is the reference. Only the parts the guest needs to know are listed here.
+Only the parts the guest needs to know are listed here.
 
 - **Text mode**: entered when the guest is connected and the latest `F` has active=1. Left when `F` has active=0 or the channel drops. When it is left, any unfinished composing is discarded.
 - In text mode, the keys in the window are handled like this:
