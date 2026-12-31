@@ -46,4 +46,4 @@
   改了 `HostProtocol.java` 以外的 Java，或要编整个 APK，就跑 `pwsh -NoProfile -File .\build.ps1`：它先跑两个自测，再编两个 APK（需要 Android SDK，细则见 README）。自测不覆盖 `HostLink.java` 和 `HostImeService.java`，改了要在实例上试，步骤见文档站[开发：宿主输入法](https://modavd.github.io/develop/ime)。
 - 脚本改动：`.ps1` 至少做 PowerShell 解析检查，`.py` 至少 `py_compile`；改了 `scripts/` 里的校验脚本，就跑对应的测试（`scripts/test_*.py`、`scripts/test_android_sdk_fallback.ps1`）。`test_verify_release_apk.py` 要先把环境变量 `APKSIGNER`、`KEYTOOL` 指到 build-tools 的 `apksigner.bat` 和 JDK 的 `keytool.exe`，否则会整组跳过。
 - 其余 CI 检查本地也能跑：`python scripts/privacy.py . --allowlist scripts/privacy-allowlist.json`。
-- PR 里写明实际运行过的检查、条件和结果，以及已知限制；没测的照实写没测。
+- 按[PR 模板](.github/pull_request_template.md)写明检查条件、结果和没测的部分。区分 JVM 自测和实例上的实际输入。涉及协议时，说明新旧宿主和输入法能否配合使用，关联配套 PR 并写明发布顺序。
