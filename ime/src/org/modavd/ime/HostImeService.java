@@ -33,6 +33,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputBinding;
 import android.view.inputmethod.InputConnection;
 
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.util.Locale;
 
 /**
@@ -50,6 +52,20 @@ public final class HostImeService extends InputMethodService implements HostLink
     private HostLink link;
     /** K 帧按下、抬起分开发时，抬起沿用按下时的 downTime。 */
     private final SparseLongArray keyDownTimes = new SparseLongArray();
+
+    /** 仅供系统定向查询。宿主用监听和已接入的套接字编号核对非 root 镜像上的输入法。 */
+    @Override
+    protected void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        if (args != null && args.length == 1 && "modavd-peer".equals(args[0])) {
+            String identity = link != null ? link.socketIdentity() : null;
+            if (identity != null) {
+                writer.println("ModAVDPeer " + android.os.Process.myUid() + " "
+                        + android.os.Process.myPid() + " " + identity);
+            }
+            return;
+        }
+        super.dump(fd, writer, args);
+    }
 
     @Override
     public void onCreate() {

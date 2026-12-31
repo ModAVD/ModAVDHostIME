@@ -38,6 +38,7 @@ final class LocalSocketTransport implements Transport {
     private final DataInputStream in;
     private final OutputStream out;
     private Closeable connection;
+    private long socketInode;
 
     LocalSocketTransport(InputStream in, OutputStream out, Closeable connection) {
         this.in = new DataInputStream(in);
@@ -49,12 +50,26 @@ final class LocalSocketTransport implements Transport {
         return uid == 2000 || uid == 0; // shell or root
     }
 
+    long socketInode() { return socketInode; }
+
     static final class Server implements Closeable {
         private final LocalServerSocket server;
         private boolean closed;
 
+        private static long inode(FileDescriptor fd) {
+            try {
+                return fd != null && fd.valid() ? Os.fstat(fd).st_ino : 0;
+            } catch (ErrnoException | SecurityException error) {
+                return 0;
+            }
+        }
+
         Server() throws IOException {
             server = new LocalServerSocket(NAME);
+        }
+
+        synchronized long listenerInode() {
+            return closed ? 0 : inode(server.getFileDescriptor());
         }
 
         LocalSocketTransport accept(String tag) throws IOException {
@@ -71,6 +86,7 @@ final class LocalSocketTransport implements Transport {
                             shutdown(peer.getFileDescriptor());
                             peer.close();
                         });
+                channel.socketInode = inode(peer.getFileDescriptor());
                 handedOff = true;
                 return channel;
             } catch (IOException | SecurityException e) {
