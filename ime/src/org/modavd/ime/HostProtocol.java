@@ -44,24 +44,29 @@ final class HostProtocol {
     // guest -> host
     static final byte FOCUS = 'F';
     static final byte CURSOR = 'R';
+    static final byte ANSWER = 'A';
     // host -> guest
     static final byte COMMIT = 'C';
     static final byte PREEDIT = 'P';
     static final byte FINISH = 'E';
     static final byte KEY = 'K';
     static final byte DELETE = 'D';
+    static final byte QUERY = 'Q';
 
     /** The action of a K frame. */
     static final int KEY_DOWN = 0;
     static final int KEY_UP = 1;
     static final int KEY_DOWN_UP = 2;
 
+    /** The bytes in an A frame that tell this input method from others. */
+    static final int IDENTITY_SIZE = 16;
+
     private HostProtocol() {}
 
     /** One frame from the host. */
     static final class Command {
         final byte type;
-        /** V: protocol version; P: cursor in the composing text; K: keycode; D: before. */
+        /** V: protocol version; P: cursor in the composing text; K: keycode; D: before; Q: number. */
         final int arg0;
         /** K: metaState; D: after. */
         final int arg1;
@@ -88,6 +93,7 @@ final class HostProtocol {
                 case FINISH: return "E";
                 case KEY: return "K(keycode=" + arg0 + ", meta=0x" + Integer.toHexString(arg1) + ", action=" + arg2 + ")";
                 case DELETE: return "D(before=" + arg0 + ", after=" + arg1 + ")";
+                case QUERY: return "Q(" + arg0 + ")";
                 default: return "?(0x" + Integer.toHexString(type & 0xff) + ")";
             }
         }
@@ -121,6 +127,15 @@ final class HostProtocol {
         return f;
     }
 
+    /** A: u32 the number of the Q it answers, u32 commands since the last Q that reached no text field, the identity. */
+    static byte[] answer(int number, int lost, byte[] identity) {
+        byte[] f = frame(ANSWER, 8 + IDENTITY_SIZE);
+        putInt(f, 5, number);
+        putInt(f, 9, lost);
+        System.arraycopy(identity, 0, f, 13, IDENTITY_SIZE);
+        return f;
+    }
+
     /** Frame header + type byte; the caller fills in the fields. The payload starts at index 4 and the fields at index 5. */
     private static byte[] frame(byte type, int fieldBytes) {
         byte[] f = new byte[HEADER_SIZE + 1 + fieldBytes];
@@ -138,6 +153,7 @@ final class HostProtocol {
                     + ", imeOptions=0x" + Integer.toHexString(getInt(frame, 10)) + ")";
             case CURSOR: return "R(" + getInt(frame, 5) + "," + getInt(frame, 9) + "," + getInt(frame, 13) + ","
                     + getInt(frame, 17) + ")";
+            case ANSWER: return "A(" + getInt(frame, 5) + ", lost=" + getInt(frame, 9) + ")";
             default: return "?(0x" + Integer.toHexString(frame[HEADER_SIZE] & 0xff) + ")";
         }
     }
@@ -167,7 +183,7 @@ final class HostProtocol {
     }
 
     /**
-     * Parses one frame payload. An unknown type (including F and R, which only the guest sends) or missing
+     * Parses one frame payload. An unknown type (including F, R and A, which only the guest sends) or missing
      * fields is a protocol error; bytes after the fixed-length fields are ignored.
      * A K frame whose action is not in 0..2 is still returned, and the caller ignores it.
      */
@@ -194,6 +210,9 @@ final class HostProtocol {
             case DELETE:
                 need(p, 8);
                 return new Command(type, getInt(p, 1), getInt(p, 5), 0, null);
+            case QUERY:
+                need(p, 4);
+                return new Command(type, getInt(p, 1), 0, 0, null);
             default:
                 throw new ProtocolException("unknown frame type 0x" + Integer.toHexString(type & 0xff));
         }

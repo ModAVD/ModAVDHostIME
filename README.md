@@ -6,17 +6,17 @@
 
 装在 [ModAVD](https://github.com/ModAVD/ModAVD) 安卓实例里的无界面输入法。它把安卓里的输入焦点和光标位置告诉 ModAVD，
 ModAVD 窗口在「文字模式」下把 Windows 输入法打出的文字（中文、AltGr 组合键、死键都行）和编辑键发回来，
-由它经 `InputConnection` 交给当前编辑框。实例没有打开窗口时，管理器的「手机访问」也用它输入文字。
+由它经 `InputConnection` 交给当前编辑框。管理器的「手机访问」和自动化工具用的截图库 [ModAVDExtras](https://github.com/ModAVD/ModAVDExtras) 也用它输入文字，可以和窗口同时连着。
 
 - 不显示任何输入界面；**不覆写** `onKeyDown` / `onKeyUp` / `onKeyMultiple` / `onKeyLongPress`，物理按键和
   `adb shell input` 注入照旧直达应用（游戏和自动化都靠这个）。
 - 宿主没有连上时不崩、不忙等。
 - 不申请任何权限，不存任何数据。minSdk 30、targetSdk 34。许可 AGPL-3.0-or-later。
 
-ModAVD 实例（Android 17）用客体里的抽象本地套接字 `modavd_ime`，窗口程序 fishtank 或管理器经实例专用的 adb 连接它。
+ModAVD 实例（Android 17）用客体里的抽象本地套接字 `modavd_ime`，窗口程序 fishtank、管理器和截图库经实例专用的 adb 连接它。
 安卓 14 老实例用 goldfish 管道 `modavd_ime`。两种通道共用 [v1 协议](docs/protocol-v1.md#连接)。
 
-要看文字模式的状态，先关掉模拟器窗口（它占着连接），用实例专用的 adb 做好转发，再运行 `python scripts/ime_socket_probe.py <端口>`，参数示例见脚本开头。
+要看文字模式的状态，用实例专用的 adb 做好转发，再运行 `python scripts/ime_socket_probe.py <端口>`，参数示例见脚本开头。
 
 使用说明和参与开发的说明在 ModAVD 文档站：[宿主输入法](https://modavd.github.io/guide/changes#ime)、[开发：宿主输入法](https://modavd.github.io/develop/ime)。
 
@@ -194,14 +194,14 @@ adb -s emulator-<端口> shell setprop log.tag.ModAVDIme DEBUG
 
 ## 协议
 
-规格见 [docs/protocol-v1.md](docs/protocol-v1.md)。宿主侧有两份实现：
+规格见 [docs/protocol-v1.md](docs/protocol-v1.md)。宿主侧有三份实现：
 
 - 窗口程序 fishtank：ModAVD 仓库 [`patches/window/qemu/`](https://github.com/ModAVD/ModAVD/tree/main/patches/window/qemu) 里最新版本的文件夹，文件名带 `host-input-method`、`fishtank-adb`、`modavd_ime` 和 `ime-owners` 的补丁。
 - 管理器：ModAVDManager 的 [`internal/emu/guestime/`](https://github.com/ModAVD/ModAVDManager/tree/main/internal/emu/guestime)。
 
 要点：
 
-- 现在的实例：输入法监听抽象套接字 `modavd_ime`，只接受 UID 是 shell（2000）或 root（0）的连接，连上后双向收发帧。
+- 现在的实例：输入法监听抽象套接字 `modavd_ime`，只接受 UID 是 shell（2000）或 root（0）的连接，最多同时 8 条，连上后双向收发帧。
 - 老实例：客体打开 `/dev/goldfish_pipe_dprctd`，写 ASCII `pipe:modavd_ime` 加 1 个 `\0`，之后在同一个 fd 上收发同样的帧。
 - 帧 = 4 字节小端无符号负载长度 N（1 ≤ N ≤ 65536）+ N 字节负载；负载第 1 字节是类型字母；整数小端；
   文本 UTF-8、不带 `\0`、占满负载剩余部分。长度越界、类型未知、字段不足：断开重连。
