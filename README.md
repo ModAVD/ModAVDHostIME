@@ -198,6 +198,7 @@ adb -s emulator-<端口> shell setprop log.tag.ModAVDIme DEBUG
 
 - 窗口程序 fishtank：ModAVD 仓库 [`patches/window/qemu/`](https://github.com/ModAVD/ModAVD/tree/main/patches/window/qemu) 里最新版本的文件夹，文件名带 `host-input-method`、`fishtank-adb`、`modavd_ime` 和 `ime-owners` 的补丁。
 - 管理器：ModAVDManager 的 [`internal/emu/guestime/`](https://github.com/ModAVD/ModAVDManager/tree/main/internal/emu/guestime)。
+- 截图库：ModAVDExtras 的 [`src/ime.c`](https://github.com/ModAVD/ModAVDExtras/blob/main/src/ime.c)。
 
 要点：
 

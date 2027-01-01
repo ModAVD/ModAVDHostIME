@@ -227,7 +227,10 @@ final class HostLink {
         try {
             // Bound even a partial handshake, without timing out an idle text field.
             peer.writer.schedule(() -> {
-                if (!peer.connected) closeQuietly(peer.transport);
+                synchronized (lock) {
+                    if (peer.connected || !sockets.remove(peer)) return;
+                }
+                closeQuietly(peer.transport);
             }, 5, TimeUnit.SECONDS);
             peer.transport.greet();
             readFrames(peer);
@@ -341,7 +344,8 @@ final class HostLink {
     private void run(Peer peer, HostProtocol.Command command) {
         if (!peer.connected) return;
         if (command.type != HostProtocol.QUERY) {
-            if (!listener.onHostCommand(command)) peer.lost++;
+            // Without a field Android still has a connection that takes everything and types nothing, so go by the focus.
+            if (!state.active || !listener.onHostCommand(command)) peer.lost++;
             return;
         }
         byte[] answer = HostProtocol.answer(command.arg0, peer.lost, identity);
