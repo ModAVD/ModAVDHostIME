@@ -53,9 +53,17 @@ public final class HostImeService extends InputMethodService implements HostLink
     /** K 帧按下、抬起分开发时，抬起沿用按下时的 downTime。 */
     private final SparseLongArray keyDownTimes = new SparseLongArray();
 
-    /** 仅供系统定向查询。宿主用监听和已接入的套接字编号核对非 root 镜像上的输入法。 */
+    /**
+     * 仅供系统定向查询（{@code dumpsys activity service org.modavd.ime/.HostImeService <参数>}），应用没有权限看。
+     * 宿主用它确认套接字另一端是这个输入法：{@code modavd-id} 是 A 帧里的标识，{@code modavd-peer} 是监听和最近接入的
+     * 套接字编号。
+     */
     @Override
     protected void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        if (args != null && args.length == 1 && "modavd-id".equals(args[0])) {
+            if (link != null) writer.println("ModAVDIme " + link.identity());
+            return;
+        }
         if (args != null && args.length == 1 && "modavd-peer".equals(args[0])) {
             String identity = link != null ? link.socketIdentity() : null;
             if (identity != null) {
@@ -147,17 +155,16 @@ public final class HostImeService extends InputMethodService implements HostLink
     }
 
     @Override
-    public void onHostCommand(HostProtocol.Command command) {
+    public boolean onHostCommand(HostProtocol.Command command) {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) {
             Log.i(TAG, "no input connection, dropped " + command);
-            return;
+            return false;
         }
         try {
             switch (command.type) {
                 case HostProtocol.COMMIT:
-                    ic.commitText(command.text, 1);
-                    break;
+                    return ic.commitText(command.text, 1);
                 case HostProtocol.PREEDIT:
                     // v1 不用组字串里的光标位置，一律放在末尾；空文本 = 撤销组字
                     ic.setComposingText(command.text, 1);
@@ -176,11 +183,13 @@ public final class HostImeService extends InputMethodService implements HostLink
                     }
                     break;
                 default:
-                    // HostProtocol.parse 只放行上面几种（V 在读线程处理）
+                    // HostProtocol.parse 只放行上面几种（V 在读线程处理，Q 由 HostLink 回答）
                     break;
             }
+            return true;
         } catch (RuntimeException e) {
             Log.w(TAG, "failed to apply " + command, e);
+            return false;
         }
     }
 

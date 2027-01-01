@@ -36,6 +36,11 @@ public final class ProtocolTest {
         bytes("R", HostProtocol.cursor(-1, 2, 0x01020304, Integer.MIN_VALUE),
                 "11 00 00 00 52 ff ff ff ff 02 00 00 00 04 03 02 01 00 00 00 80");
 
+        byte[] identity = new byte[HostProtocol.IDENTITY_SIZE];
+        for (int i = 0; i < identity.length; i++) identity[i] = (byte) (0xf0 + i);
+        bytes("A", HostProtocol.answer(0x01020304, 2, identity),
+                "19 00 00 00 41 04 03 02 01 02 00 00 00 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff");
+
         length("00 00 00 00", -1);
         length("01 00 00 00", 1);
         length("00 00 01 00", 65536);
@@ -63,9 +68,12 @@ public final class ProtocolTest {
         command("D", "44 02 00 00 00 03 00 00 00", 'D', 2, 3, 0, null);
         command("D negative", "44 ff ff ff ff 00 00 00 00", 'D', -1, 0, 0, null);
         bad("D short", "44 02 00 00 00 03 00 00");
-        // F、R 只该客体发；宿主发来就是未知类型
+        command("Q", "51 04 03 02 01", 'Q', 0x01020304, 0, 0, null);
+        bad("Q short", "51 04 03 02");
+        // F、R、A 只该客体发；宿主发来就是未知类型
         bad("F from host", "46 01 00 00 00 00 00 00 00 00");
         bad("R from host", "52 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
+        bad("A from host", "41 00 00 00 00 00 00 00 00");
         bad("unknown Z", "5a");
         bad("lower-case c", "63 61");
         bad("type 0", "00");

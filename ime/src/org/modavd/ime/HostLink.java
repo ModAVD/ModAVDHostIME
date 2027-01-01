@@ -21,20 +21,24 @@ import android.util.Log;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Race the classic pipe against an authenticated local peer. Only the first V reply wins.
- * Keep accepting while connected so additional peers are closed rather than queued for later.
+ * The connections to the host: either the classic pipe or authenticated local peers, whichever answers V first.
+ * Local peers share the field (the emulator's window, the manager, modavd_extras): all of them are told the focus,
+ * and what they send is applied in the order it arrives.
  */
 final class HostLink {
     interface Listener {
-        /** Called on the main thread. */
-        void onHostCommand(HostProtocol.Command command);
+        /** Called on the main thread. False when the command reached no text field. */
+        boolean onHostCommand(HostProtocol.Command command);
     }
 
     private static final String TAG = HostImeService.TAG;
@@ -43,8 +47,10 @@ final class HostLink {
     /** After this many failures in a row (the backoff has reached its 30 s cap), the same error is logged only once per QUIET_EVERY failures, so an old emulator does not flood the log. */
     private static final int QUIET_AFTER = 6;
     private static final int QUIET_EVERY = 20;
+    /** Local peers at a time, those still shaking hands included. More are closed rather than queued for later. */
+    private static final int MAX_SOCKETS = 8;
 
-    /** The current state to tell the host. Replaced only on the main thread; the write thread reads all of it when it reconnects. */
+    /** The current state to tell the host. Replaced only on the main thread; a write thread reads all of it when its peer connects. */
     private static final class State {
         final boolean active;
         final int inputType;
@@ -60,26 +66,54 @@ final class HostLink {
         }
     }
 
+    /** One connection. It writes on a thread of its own, so a host that stops reading holds up nobody else. */
+    private static final class Peer {
+        final Transport transport;
+        final ScheduledExecutorService writer =
+                Executors.newSingleThreadScheduledExecutor(r -> daemon("ModAVDIme-write", r));
+        /** V was answered: its commands count. Written under lock. */
+        volatile boolean connected;
+        /** It gets F and R. The classic pipe does from right after its V, as before. Written under lock. */
+        volatile boolean told;
+        /** Main thread: commands since the last Q that reached no field. */
+        int lost;
+
+        Peer(Transport transport) {
+            this.transport = transport;
+        }
+
+        void submit(Runnable task) {
+            try {
+                writer.execute(task);
+            } catch (RejectedExecutionException e) {
+                // Already disconnected.
+            }
+        }
+
+        void close() {
+            closeQuietly(transport);
+            writer.shutdownNow();
+        }
+    }
+
     private final Listener listener;
     private final Handler main;
-    private final ScheduledExecutorService writer =
-            Executors.newSingleThreadScheduledExecutor(r -> daemon("ModAVDIme-write", r));
+    /** Tells this input method from an app that took the socket's name: only a dump of the service and A frames show it. */
+    private final byte[] identity = new byte[HostProtocol.IDENTITY_SIZE];
     private final Thread reader = daemon("ModAVDIme-pipe", this::pipeLoop);
     private final Thread acceptor = daemon("ModAVDIme-accept", this::listen);
     private final Object lock = new Object();
     private volatile boolean stopped;
     private LocalSocketTransport.Server server;
-    // At most one candidate of each kind. All transitions are under lock.
-    private Transport pipe;
-    private Transport socket;
-    private volatile Transport active;
-    // The classic pipe starts receiving F/R immediately after sending V, as before.
-    private volatile Transport outgoing;
+    // All transitions are under lock. A connected pipe has no sockets beside it, and a connected socket no pipe.
+    private Peer pipe;
+    private final List<Peer> sockets = new ArrayList<>();
     private volatile State state = new State(false, 0, 0, null);
 
     HostLink(Listener listener, Handler main) {
         this.listener = listener;
         this.main = main;
+        new SecureRandom().nextBytes(identity);
     }
 
     private static Thread daemon(String name, Runnable run) {
@@ -88,35 +122,42 @@ final class HostLink {
         return thread;
     }
 
+    /** For a dump of the service, which apps may not ask for. */
+    String identity() {
+        StringBuilder hex = new StringBuilder();
+        for (byte b : identity) hex.append(Character.forDigit(b >> 4 & 15, 16)).append(Character.forDigit(b & 15, 16));
+        return hex.toString();
+    }
+
     void start() {
         reader.start();
         acceptor.start();
     }
 
     void stop() {
-        Transport lastPipe;
-        Transport lastSocket;
+        Peer lastPipe;
+        List<Peer> lastSockets;
         LocalSocketTransport.Server lastServer;
         synchronized (lock) {
             if (stopped) return;
             stopped = true;
             lastPipe = pipe;
-            lastSocket = socket;
+            lastSockets = new ArrayList<>(sockets);
             lastServer = server;
-            active = null;
+            if (lastPipe != null) lastPipe.connected = false;
+            for (Peer peer : lastSockets) peer.connected = false;
             lock.notifyAll();
         }
         closeQuietly(lastServer);
-        closeQuietly(lastSocket);
-        if (lastPipe != null && outgoing == lastPipe) {
-            submit(() -> {
+        for (Peer peer : lastSockets) peer.close();
+        if (lastPipe != null && lastPipe.told) {
+            lastPipe.submit(() -> {
                 write(lastPipe, HostProtocol.focus(false, 0, 0));
-                closeQuietly(lastPipe);
+                lastPipe.close();
             });
-        } else {
-            closeQuietly(lastPipe);
+        } else if (lastPipe != null) {
+            lastPipe.close();
         }
-        writer.shutdown();
         reader.interrupt();
         acceptor.interrupt();
     }
@@ -138,11 +179,16 @@ final class HostLink {
 
     // Called via the system's service dump while a host verifies the pending
     // connection. Never return text, cursor state or editor information.
+    // With several connections it is the newest one, those still shaking hands first.
     String socketIdentity() {
         synchronized (lock) {
-            if (stopped || server == null || !(socket instanceof LocalSocketTransport)) return null;
+            Peer newest = null;
+            for (Peer peer : sockets) {
+                if (newest == null || newest.connected || !peer.connected) newest = peer;
+            }
+            if (stopped || server == null || newest == null) return null;
             long listener = server.listenerInode();
-            long peer = ((LocalSocketTransport) socket).socketInode();
+            long peer = ((LocalSocketTransport) newest.transport).socketInode();
             if (listener <= 0 || peer <= 0 || peer == listener) return null;
             return listener + " " + peer;
         }
@@ -157,16 +203,17 @@ final class HostLink {
                     server = bound;
                 }
                 while (!stopped) {
-                    Transport peer = bound.accept(TAG);
-                    if (peer == null) continue;
+                    Transport transport = bound.accept(TAG);
+                    if (transport == null) continue;
                     synchronized (lock) {
-                        if (!stopped && active == null && socket == null) {
-                            socket = peer;
+                        if (!stopped && !pipeConnected() && sockets.size() < MAX_SOCKETS) {
+                            Peer peer = new Peer(transport);
+                            sockets.add(peer);
                             daemon("ModAVDIme-socket", () -> readSocket(peer)).start();
                             continue;
                         }
                     }
-                    closeQuietly(peer);
+                    closeQuietly(transport);
                 }
             } catch (IOException | RuntimeException e) {
                 if (stopped) return;
@@ -176,17 +223,16 @@ final class HostLink {
         }
     }
 
-    private void readSocket(Transport peer) {
+    private void readSocket(Peer peer) {
         try {
             // Bound even a partial handshake, without timing out an idle text field.
-            writer.schedule(() -> {
+            peer.writer.schedule(() -> {
                 synchronized (lock) {
-                    if (socket != peer || active == peer) return;
-                    socket = null;
+                    if (peer.connected || !sockets.remove(peer)) return;
                 }
-                closeQuietly(peer);
+                closeQuietly(peer.transport);
             }, 5, TimeUnit.SECONDS);
-            peer.greet();
+            peer.transport.greet();
             readFrames(peer);
         } catch (IOException | RuntimeException e) {
             if (!stopped && debug()) Log.d(TAG, "socket disconnected: " + e);
@@ -200,23 +246,23 @@ final class HostLink {
         int failures = 0;
         String lastError = null;
         while (!stopped) {
-            Transport p = null;
+            Peer p = null;
             String error;
             boolean greeted;
             try {
                 synchronized (lock) {
-                    while (!stopped && active != null) lock.wait();
+                    while (!stopped && anyConnected()) lock.wait();
                     if (stopped) return;
                 }
-                p = PipeTransport.open();
+                p = new Peer(PipeTransport.open());
                 synchronized (lock) {
-                    if (stopped || active != null) continue;
+                    if (stopped || anyConnected()) continue;
                     pipe = p;
                 }
-                p.greet();
+                p.transport.greet();
                 synchronized (lock) {
                     if (stopped || pipe != p) continue;
-                    startWriting(p);
+                    startTelling(p);
                 }
                 readFrames(p);
                 continue;
@@ -253,55 +299,79 @@ final class HostLink {
         return Math.min(delay * 2, MAX_RETRY_MS);
     }
 
-    private void readFrames(Transport peer) throws IOException {
-        int version = HostProtocol.readHello(peer.input());
-        Transport loser;
-        synchronized (lock) {
-            if (stopped || active != null || (peer != pipe && peer != socket)) return;
-            active = peer;
-            if (peer == pipe) {
-                loser = socket;
-                socket = null;
-            } else {
-                loser = pipe;
-                pipe = null;
-                startWriting(peer);
-            }
+    /** Under lock. */
+    private boolean pipeConnected() {
+        return pipe != null && pipe.connected;
+    }
+
+    /** Under lock. */
+    private boolean anyConnected() {
+        if (pipeConnected()) return true;
+        for (Peer peer : sockets) {
+            if (peer.connected) return true;
         }
-        closeQuietly(loser);
-        Log.i(TAG, "connected via " + peer.getClass().getSimpleName() + ", protocol v" + version);
-        while (active == peer) {
-            HostProtocol.Command command = HostProtocol.read(peer.input());
+        return false;
+    }
+
+    private void readFrames(Peer peer) throws IOException {
+        int version = HostProtocol.readHello(peer.transport.input());
+        List<Peer> losers = new ArrayList<>();
+        synchronized (lock) {
+            if (stopped) return;
+            if (peer == pipe) {
+                if (anyConnected()) return;
+                losers.addAll(sockets);
+                sockets.clear();
+            } else {
+                if (!sockets.contains(peer) || pipeConnected()) return;
+                if (pipe != null) losers.add(pipe);
+                pipe = null;
+                startTelling(peer);
+            }
+            peer.connected = true;
+        }
+        for (Peer loser : losers) loser.close();
+        Log.i(TAG, "connected via " + peer.transport.getClass().getSimpleName() + ", protocol v" + version);
+        while (peer.connected) {
+            HostProtocol.Command command = HostProtocol.read(peer.transport.input());
             if (debug()) Log.d(TAG, "recv " + command);
             if (command.type == HostProtocol.HELLO) continue;
-            main.post(() -> {
-                if (active == peer) listener.onHostCommand(command);
-            });
+            main.post(() -> run(peer, command));
         }
     }
 
-    private boolean disconnect(Transport peer) {
-        boolean wasActive;
+    /** Main thread. Q is answered here, so everything its peer sent before it has been applied. */
+    private void run(Peer peer, HostProtocol.Command command) {
+        if (!peer.connected) return;
+        if (command.type != HostProtocol.QUERY) {
+            // Without a field Android still has a connection that takes everything and types nothing, so go by the focus.
+            if (!state.active || !listener.onHostCommand(command)) peer.lost++;
+            return;
+        }
+        byte[] answer = HostProtocol.answer(command.arg0, peer.lost, identity);
+        peer.lost = 0;
+        peer.submit(() -> write(peer, answer));
+    }
+
+    private boolean disconnect(Peer peer) {
+        boolean wasConnected;
         synchronized (lock) {
             if (peer == pipe) pipe = null;
-            if (peer == socket) socket = null;
-            if (peer == outgoing) outgoing = null;
-            wasActive = peer == active;
-            if (wasActive) {
-                active = null;
-                lock.notifyAll();
-            }
+            sockets.remove(peer);
+            wasConnected = peer.connected;
+            peer.connected = false;
+            peer.told = false;
+            if (wasConnected) lock.notifyAll();
         }
-        closeQuietly(peer);
-        return wasActive;
+        peer.close();
+        return wasConnected;
     }
 
-    /** Called under lock. Never redirect a queued write to a later connection. */
-    private void startWriting(Transport peer) {
-        outgoing = peer;
+    /** Called under lock. A new connection starts with the latest state, never with what was queued for another one. */
+    private void startTelling(Peer peer) {
+        peer.told = true;
         State s = state;
-        submit(() -> {
-            if (outgoing != peer) return;
+        peer.submit(() -> {
             write(peer, HostProtocol.focus(s.active, s.inputType, s.imeOptions));
             if (s.cursor != null) write(peer, HostProtocol.cursor(s.cursor[0], s.cursor[1], s.cursor[2], s.cursor[3]));
         });
@@ -309,30 +379,26 @@ final class HostLink {
 
     private void send(byte[] frame) {
         synchronized (lock) {
-            Transport peer = outgoing;
-            if (peer == null || stopped) return;
-            submit(() -> {
-                if (outgoing == peer) write(peer, frame);
-            });
+            if (stopped) return;
+            if (pipe != null && pipe.told) tell(pipe, frame);
+            for (Peer peer : sockets) {
+                if (peer.told) tell(peer, frame);
+            }
         }
     }
 
-    private void submit(Runnable task) {
-        try {
-            writer.execute(task);
-        } catch (RejectedExecutionException e) {
-            // stop() has already been called
-        }
+    private void tell(Peer peer, byte[] frame) {
+        peer.submit(() -> write(peer, frame));
     }
 
-    /** Write thread. Close on failure to wake the reader. */
-    private void write(Transport p, byte[] frame) {
+    /** The peer's write thread. Close on failure to wake its reader, which ends the connection. */
+    private void write(Peer peer, byte[] frame) {
         try {
-            p.write(frame);
+            peer.transport.write(frame);
             if (debug()) Log.d(TAG, "send " + HostProtocol.describe(frame));
         } catch (IOException e) {
-            if (!stopped) Log.i(TAG, "write failed: " + e);
-            disconnect(p);
+            if (!stopped && peer.told) Log.i(TAG, "write failed: " + e);
+            closeQuietly(peer.transport);
         }
     }
 

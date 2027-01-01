@@ -6,17 +6,17 @@
 
 A headless input method for the Android guest of [ModAVD](https://github.com/ModAVD/ModAVD) instances. It tells ModAVD where the input focus and the cursor are in Android.
 When the ModAVD window is in "text mode", the window sends back the text typed with a Windows IME (Chinese, AltGr combinations and dead keys all work) and the editing keys,
-and the IME hands them to the current edit field through `InputConnection`. On instances without a window, the manager's Phone access types text through it as well.
+and the IME hands them to the current edit field through `InputConnection`. The manager's Phone access and [ModAVDExtras](https://github.com/ModAVD/ModAVDExtras), the capture library of automation tools, type text through it as well, also while the window is connected.
 
 - It shows no input UI. It does **not override** `onKeyDown` / `onKeyUp` / `onKeyMultiple` / `onKeyLongPress`, so physical keys and
   `adb shell input` injection still go straight to the app as before (games and automation depend on this).
 - Without a connection to the host it neither crashes nor busy-waits.
 - It requests no permissions and stores no data. minSdk 30, targetSdk 34. License: AGPL-3.0-or-later.
 
-ModAVD instances (Android 17) use the abstract local socket `modavd_ime` in the guest. The window program fishtank or the manager connects to it through the instance's dedicated adb server.
+ModAVD instances (Android 17) use the abstract local socket `modavd_ime` in the guest. The window program fishtank, the manager and the capture library connect to it through the instance's dedicated adb server.
 Old Android 14 instances use the goldfish pipe `modavd_ime`. Both channels share the [v1 protocol](docs/protocol-v1.en.md#connection).
 
-To read the state of text mode, close the emulator window first (it holds the connection), set up a forward on the instance's dedicated adb server and run `python scripts/ime_socket_probe.py <port>`. See the script header for examples.
+To read the state of text mode, set up a forward on the instance's dedicated adb server and run `python scripts/ime_socket_probe.py <port>`. See the script header for examples.
 
 Usage and development notes are on the ModAVD documentation site: [The host IME](https://modavd.github.io/en/guide/changes#ime), [Develop: the host IME](https://modavd.github.io/en/develop/ime).
 
@@ -197,14 +197,15 @@ adb -s emulator-<port> shell setprop log.tag.ModAVDIme DEBUG
 
 ## Protocol
 
-The spec is in [docs/protocol-v1.en.md](docs/protocol-v1.en.md). The host side has two implementations:
+The spec is in [docs/protocol-v1.en.md](docs/protocol-v1.en.md). The host side has three implementations:
 
 - The window program fishtank: in the ModAVD repository, the folder of the newest version under [`patches/window/qemu/`](https://github.com/ModAVD/ModAVD/tree/main/patches/window/qemu), in the patches whose file names contain `host-input-method`, `fishtank-adb`, `modavd_ime` and `ime-owners`.
 - The manager: [`internal/emu/guestime/`](https://github.com/ModAVD/ModAVDManager/tree/main/internal/emu/guestime) in ModAVDManager.
+- The capture library: [`src/ime.c`](https://github.com/ModAVD/ModAVDExtras/blob/main/src/ime.c) in ModAVDExtras.
 
 The key points:
 
-- Current instances: the IME listens on the abstract socket `modavd_ime` and accepts only connections with UID shell (2000) or root (0). After that, frames flow both ways.
+- Current instances: the IME listens on the abstract socket `modavd_ime` and accepts only connections with UID shell (2000) or root (0), up to 8 at a time. After that, frames flow both ways.
 - Old instances: the guest opens `/dev/goldfish_pipe_dprctd` and writes the ASCII string `pipe:modavd_ime` followed by one `\0`. After that, the same frames flow on the same fd.
 - A frame is a 4-byte little-endian unsigned payload length N (1 ≤ N ≤ 65536) followed by N bytes of payload. The first byte of the payload is the type letter; integers are little-endian;
   text is UTF-8, has no `\0`, and fills the rest of the payload. Length out of range, unknown type, or missing fields: disconnect and reconnect.

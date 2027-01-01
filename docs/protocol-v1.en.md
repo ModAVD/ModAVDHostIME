@@ -31,16 +31,21 @@ Both transports use the v1 frames below. The guest sends `V` first. The first fr
 ### Local socket for the new engine
 
 - When the IME service starts, it listens in the Linux abstract namespace with `LocalServerSocket("modavd_ime")`. It opens no guest TCP port.
-  The host (the window program fishtank or the manager) connects to `localabstract:modavd_ime` through the instance's dedicated adb server. For debugging by hand, use `adb forward tcp:<port> localabstract:modavd_ime`. The socket stream begins with the length header of `V`. Omit the pipe service name.
+  The host (the window program fishtank, the manager or the capture library modavd_extras) connects to `localabstract:modavd_ime` through the instance's dedicated adb server. For debugging by hand, use `adb forward tcp:<port> localabstract:modavd_ime`. The socket stream begins with the length header of `V`. Omit the pipe service name.
 - After each accept, the guest checks the kernel UID with `LocalSocket.getPeerCredentials()`. It allows only shell (2000) and root (0).
   On any other UID or missing credentials it closes immediately without reading, writing or logging content. The host has five seconds to reply with `V`. The guest then sends `F` and any available `R`.
 - Another app could take this socket name first, so the host verifies the other end. After the guest's `V`, the host checks as root that every `@modavd_ime` socket in the guest belongs to the process of `org.modavd.ime`. Only then does it reply with `V` and send input; otherwise it disconnects.
+- It can also check without root (since 1.2.0): after its `V` and before any input it sends `Q` and compares the identity in `A` with the
+  `ModAVDIme <32 lower-case hex digits>` printed by `dumpsys activity service org.modavd.ime/.HostImeService modavd-id`. It sends input only when they match and disconnects otherwise.
+  The identity is random for every start of the IME service, and apps have no permission to read that output. Older input methods disconnect when they get `Q`.
 
 ### Selection and reconnection
 
-- Pipe retries and socket listening run concurrently. A failed pipe attempt does not switch modes. Each transport allows one candidate. The first valid `V` reply wins exclusive input and the guest closes the other connection.
-  On classic instances the host pipe service replies as before. During a socket handshake or while either transport is active, the guest closes additional sockets immediately without replacing the current connection or queuing them.
-- Pipe retries pause while a socket is active. Selection restarts on disconnect. The listener remains available and pipe retries retain their backoff.
+- Pipe retries and socket listening run concurrently. A failed pipe attempt does not switch modes. There is at most one pipe candidate and at most 8 sockets at a time, those still shaking hands included. Between the pipe and the sockets, the first valid `V` reply decides which kind stays, and the guest closes the other.
+  On classic instances the host pipe service replies as before. While the pipe is active, or with 8 sockets already there, the guest closes additional sockets immediately without replacing a connection or queuing them.
+- Several sockets can be active at once, for example the window, Phone access and the capture library: each gets `F` and `R`, and what they send goes to the same edit field in the order it arrives.
+  Input methods before 1.2.0 take one only and close the ones that come later.
+- Pipe retries pause while a socket is active. Selection restarts when all are disconnected. The listener remains available and pipe retries retain their backoff.
   Only the latest focus and cursor are restored. Pending commands from the previous connection are discarded. Destroying the IME service closes the listener and connections.
 
 ## Frame format
@@ -66,9 +71,10 @@ Both transports use the v1 frames below. The guest sends `V` first. The first fr
 | `V` | u32 version = 1 | Handshake. It must be the first frame after connecting. |
 | `F` | u8 active, u32 inputType, u32 imeOptions | Input focus. active = 1 means the current focus is an editable text field. inputType and imeOptions are the raw values of `EditorInfo`. |
 | `R` | i32 left, i32 top, i32 right, i32 bottom | Cursor position, in physical pixels of the guest's display 0 (screen coordinates, already multiplied by the matrix of `CursorAnchorInfo`). Not sent when it is not available. |
+| `A` | u32 number, u32 lost, 16-byte identity | Answers `Q` (since 1.2.0). The number is the one from `Q`; lost is how many input frames of this connection between the previous `Q` and this one did not reach an edit field: no text field had the focus, or the field did not take them. |
 
 - `F`: sent on every `onStartInput` / `onFinishInput`. After a successful reconnect, the current state is sent again right away.
-- `F` and `R` are sent only by the guest. An `F` or `R` sent by the host is an unknown type to the guest.
+- `F`, `R` and `A` are sent only by the guest. One of them sent by the host is an unknown type to the guest.
 
 ## Host → guest
 
@@ -80,6 +86,7 @@ Both transports use the v1 frames below. The guest sends `V` first. The first fr
 | `E` | none | End composing: `finishComposingText()`. |
 | `K` | u32 keycode, u32 metaState, u8 action | Key: `InputConnection.sendKeyEvent`. keycode is the Android `KeyEvent.KEYCODE_*`, metaState holds `KeyEvent.META_*` bits. action 0 = down, 1 = up, 2 = down then up (with the same downTime). |
 | `D` | i32 before, i32 after | Delete text before and after the cursor (in UTF-16 units): `deleteSurroundingText(before, after)`. |
+| `Q` | u32 number | Answers `A` on the main thread, after the frames this connection sent before it (since 1.2.0). Older input methods treat it as an unknown type and disconnect. |
 
 - The `KeyEvent` built for `K` has source = `InputDevice.SOURCE_KEYBOARD`, deviceId = `KeyCharacterMap.VIRTUAL_KEYBOARD`,
   and flags = `FLAG_SOFT_KEYBOARD | FLAG_KEEP_TOUCH_MODE`.
@@ -97,6 +104,8 @@ Both transports use the v1 frames below. The guest sends `V` first. The first fr
 | Host `P` cursor -1, "ab" | `07 00 00 00 50 ff ff ff ff 61 62` |
 | Host `K` KEYCODE_A(29), META_CTRL_ON\|META_SHIFT_ON(0x1001), action 2 | `0a 00 00 00 4b 1d 00 00 00 01 10 00 00 02` |
 | Host `D` before=2, after=3 | `09 00 00 00 44 02 00 00 00 03 00 00 00` |
+| Host `Q` 0x01020304 | `05 00 00 00 51 04 03 02 01` |
+| Guest `A` 0x01020304, lost=2, identity f0…ff | `19 00 00 00 41 04 03 02 01 02 00 00 00 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff` |
 
 For more positive and negative cases (length out of range, missing fields, unknown type), see `ime/test/ProtocolTest.java`.
 
@@ -113,7 +122,7 @@ The input method in this repository follows these rules. If you write another gu
 - **Pipe thread**: a background daemon thread loops: open the device, write the service name, send `V`, then block reading frames. On failure or disconnect it closes the fd and reconnects with backoff at 1 s, 2 s, 4 s... capped at 30 s.
   After connecting, it sends the current `F` right away (and `R` if there is one). It stops the thread when the service is destroyed.
   When the host has no such service (an old emulator), it does not crash or busy-wait, and it does not flood the log.
-- **Writing**: a separate single-thread executor writes in order, so the main thread never blocks. When not connected, writes are dropped, and the resend after connecting brings the host up to date.
+- **Writing**: each connection has a single-thread executor that writes in order, so the main thread never blocks and a host that does not read holds up no other connection. When not connected, writes are dropped, and the resend after connecting brings the host up to date.
 - **Reading**: a frame read from the host is switched to the main thread and run on `getCurrentInputConnection()`. If it is null, the frame is dropped and one log line is written.
 - **Focus**: in `onStartInput(EditorInfo, restarting)`, active = `(inputType & TYPE_MASK_CLASS) != TYPE_NULL`, and it sends `F`.
   When active, it calls `ic.requestCursorUpdates(CURSOR_UPDATE_IMMEDIATE | CURSOR_UPDATE_MONITOR)`. `onFinishInput` sends `F` with active=0.

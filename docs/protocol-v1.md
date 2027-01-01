@@ -31,16 +31,21 @@ ModAVD 模拟器和客体里的输入法 `org.modavd.ime` 之间的通道。两�
 ### 新引擎的本地套接字
 
 - 输入法服务启动时用 `LocalServerSocket("modavd_ime")` 监听 Linux 抽象命名空间，客体不开放 TCP 端口。
-  宿主（窗口程序 fishtank 或管理器）经实例专用的 adb 服务连接 `localabstract:modavd_ime`；手工调试可以用 `adb forward tcp:<端口> localabstract:modavd_ime`。套接字上的第一个字节属于 `V` 的长度头，不写管道服务名。
+  宿主（窗口程序 fishtank、管理器或截图库 modavd_extras）经实例专用的 adb 服务连接 `localabstract:modavd_ime`；手工调试可以用 `adb forward tcp:<端口> localabstract:modavd_ime`。套接字上的第一个字节属于 `V` 的长度头，不写管道服务名。
 - 每次接受连接后先用 `LocalSocket.getPeerCredentials()` 查内核提供的 UID。只允许 shell（2000）和 root（0）。
   其他 UID 或取不到凭据时立即关闭，不读写业务数据、不记录内容。通过校验后等宿主回 `V`，握手限时 5 秒。收到应答后再补发 `F` 和可用的 `R`。
 - 别的应用也能抢先占用这个套接字名，所以宿主要验证对端。收到客体的 `V` 后，宿主以 root 核对客体里所有 `@modavd_ime` 套接字都属于 `org.modavd.ime` 的进程，通过后才回 `V` 和发送输入，不通过就断开。
+- 没有 root 也能核对（1.2.0 起）：回 `V` 之后、发送输入之前先发 `Q`，把 `A` 里的标识和
+  `dumpsys activity service org.modavd.ime/.HostImeService modavd-id` 打印的 `ModAVDIme <32 位小写十六进制>` 比，一致才发送，不一致就断开。
+  标识在每次启动输入法服务时随机生成，应用没有权限看这份输出。更早的输入法收到 `Q` 会断开连接。
 
 ### 通道选择与重连
 
-- 管道重试和套接字监听并行。一次管道失败不会切换模式。每种传输最多一个候选，先收到合法 `V` 应答的连接独占输入，另一条关闭。
-  经典实例继续由宿主管道服务应答。套接字握手期间或任一通道已生效时，新来的套接字直接关闭，不替换、不排队。
-- 套接字生效时暂停管道重试。断线后重新选通道，套接字监听继续，管道按原有退避策略重试。
+- 管道重试和套接字监听并行。一次管道失败不会切换模式。管道最多一个候选，套接字最多同时 8 条（含正在握手的）。管道和套接字之间，先收到合法 `V` 应答的一方留下，另一方关闭。
+  经典实例继续由宿主管道服务应答。管道已生效，或套接字已满 8 条时，新来的套接字直接关闭，不替换、不排队。
+- 多条套接字可以同时生效，例如窗口、手机访问和截图库：每条都收到 `F` 和 `R`，各自发来的输入按到达顺序交给同一个编辑框。
+  1.2.0 之前的输入法只认一条，后来的直接关闭。
+- 有套接字生效时暂停管道重试。全部断线后重新选通道，套接字监听继续，管道按原有退避策略重试。
   只恢复最新的焦点和光标，旧连接尚未执行的输入不再分发。输入法服务销毁时关闭监听和连接。
 
 ## 帧格式
@@ -66,9 +71,10 @@ ModAVD 模拟器和客体里的输入法 `org.modavd.ime` 之间的通道。两�
 | `V` | u32 版本 = 1 | 握手。连上后第一帧必须是它。 |
 | `F` | u8 active、u32 inputType、u32 imeOptions | 输入焦点。active = 1 表示当前焦点是可编辑文本框；inputType、imeOptions 是 `EditorInfo` 的原值。 |
 | `R` | i32 left、i32 top、i32 right、i32 bottom | 光标位置，单位是客体 0 号显示屏的物理像素（屏幕坐标，已乘过 `CursorAnchorInfo` 的 matrix）。拿不到就不发。 |
+| `A` | u32 编号、u32 lost、16 字节标识 | 回答 `Q`（1.2.0 起）。编号照抄 `Q` 的；lost 是这条连接从上一个 `Q` 到这个 `Q` 之间，没能交给编辑框的输入帧数：当时没有焦点在文本框上，或编辑框没有收下。 |
 
 - `F`：每次 `onStartInput` / `onFinishInput` 都发；重连成功后立即补发一次当前状态。
-- `F`、`R` 只由客体发；宿主发来的 `F`、`R` 对客体来说是未知类型。
+- `F`、`R`、`A` 只由客体发；宿主发来的这几种对客体来说是未知类型。
 
 ## 宿主 → 客体
 
@@ -80,6 +86,7 @@ ModAVD 模拟器和客体里的输入法 `org.modavd.ime` 之间的通道。两�
 | `E` | 无 | 结束组字：`finishComposingText()`。 |
 | `K` | u32 keycode、u32 metaState、u8 action | 按键：`InputConnection.sendKeyEvent`。keycode 是 Android `KeyEvent.KEYCODE_*`，metaState 是 `KeyEvent.META_*` 位；action 0 = 按下，1 = 抬起，2 = 按下再抬起（同一个 downTime）。 |
 | `D` | i32 before、i32 after | 删除光标前后的文字（UTF-16 单位）：`deleteSurroundingText(before, after)`。 |
+| `Q` | u32 编号 | 在主线程上、处理完这条连接之前发来的帧以后回 `A`（1.2.0 起）。更早的输入法把它当未知类型，断开连接。 |
 
 - `K` 构造的 `KeyEvent`：source = `InputDevice.SOURCE_KEYBOARD`，deviceId = `KeyCharacterMap.VIRTUAL_KEYBOARD`，
   flags = `FLAG_SOFT_KEYBOARD | FLAG_KEEP_TOUCH_MODE`。
@@ -97,6 +104,8 @@ ModAVD 模拟器和客体里的输入法 `org.modavd.ime` 之间的通道。两�
 | 宿主 `P` 光标 -1, "ab" | `07 00 00 00 50 ff ff ff ff 61 62` |
 | 宿主 `K` KEYCODE_A(29), META_CTRL_ON\|META_SHIFT_ON(0x1001), action 2 | `0a 00 00 00 4b 1d 00 00 00 01 10 00 00 02` |
 | 宿主 `D` before=2, after=3 | `09 00 00 00 44 02 00 00 00 03 00 00 00` |
+| 宿主 `Q` 0x01020304 | `05 00 00 00 51 04 03 02 01` |
+| 客体 `A` 0x01020304, lost=2, 标识 f0…ff | `19 00 00 00 41 04 03 02 01 02 00 00 00 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff` |
 
 更多正反例（越界长度、字段不足、未知类型）见 `ime/test/ProtocolTest.java`。
 
@@ -113,7 +122,7 @@ ModAVD 模拟器和客体里的输入法 `org.modavd.ime` 之间的通道。两�
 - **管道线程**：后台守护线程循环：打开设备、写服务名、发 `V`，之后阻塞读帧。失败或断开就关 fd，按 1 s、2 s、4 s…封顶 30 s 退避重连；
   连上后立刻补发当前 `F`（以及有的话 `R`）。服务销毁时停线程。
   宿主没有这个服务（旧模拟器）时不崩、不忙等，日志不刷屏。
-- **写**：单独的单线程执行器串行写，主线程不阻塞。没连上时直接丢掉，连上后靠补发同步最新状态。
+- **写**：每条连接一个单线程执行器串行写，主线程不阻塞，一个宿主不读也不影响别的连接。没连上时直接丢掉，连上后靠补发同步最新状态。
 - **读**：读到的宿主帧切回主线程，对 `getCurrentInputConnection()` 执行；为 null 就丢弃并记一行日志。
 - **焦点**：`onStartInput(EditorInfo, restarting)` 里 active = `(inputType & TYPE_MASK_CLASS) != TYPE_NULL`，发 `F`；
   active 时调 `ic.requestCursorUpdates(CURSOR_UPDATE_IMMEDIATE | CURSOR_UPDATE_MONITOR)`。`onFinishInput` 发 `F` active=0。
