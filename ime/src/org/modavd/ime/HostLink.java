@@ -136,6 +136,18 @@ final class HostLink {
         send(HostProtocol.cursor(left, top, right, bottom));
     }
 
+    // Called via the system's service dump while a host verifies the pending
+    // connection. Never return text, cursor state or editor information.
+    String socketIdentity() {
+        synchronized (lock) {
+            if (stopped || server == null || !(socket instanceof LocalSocketTransport)) return null;
+            long listener = server.listenerInode();
+            long peer = ((LocalSocketTransport) socket).socketInode();
+            if (listener <= 0 || peer <= 0 || peer == listener) return null;
+            return listener + " " + peer;
+        }
+    }
+
     private void listen() {
         long retryMs = FIRST_RETRY_MS;
         while (!stopped) {
